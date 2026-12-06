@@ -58,7 +58,7 @@ export function JournalBar({
   const pick = (k: "dev" | "usr" | "item", label: string, all: string, list: string[]) => (
     <label>
       {label}
-      <select value={draft[k]} onChange={(e) => setDraft({ ...draft, [k]: e.target.value })}>
+      <select style={{ width: "100%" }} value={draft[k]} onChange={(e) => setDraft({ ...draft, [k]: e.target.value })}>
         <option value="">{all}</option>
         {list.map((x) => <option key={x} value={x}>{x}</option>)}
       </select>

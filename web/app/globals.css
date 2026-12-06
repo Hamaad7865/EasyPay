@@ -1409,9 +1409,18 @@ details.card:not([open]) > summary.card-head { border-bottom: 0; }
 /* a payment line's words run on over the empty cells beside them, so the first column can be the narrow one the sales use */
 .j-pay td.lbl { white-space: nowrap; overflow: visible; }
 .j-pay th:first-child, .j-pay td:first-child { min-width: 170px; }
-.j-scroll > table { min-width: 620px; }
+.j-pay th:nth-child(2), .j-pay td:nth-child(2) { min-width: 130px; }
+.j-pay th:nth-child(3), .j-pay td:nth-child(3) { min-width: 200px; }
+.j-scroll > table { min-width: 620px; overflow: visible; }
 .j-scroll > table.j-pay { min-width: 880px; }
 @media (max-width: 767px) {
+  /* the first column keeps one width, so what is pinned is narrow however wide the figures run */
+  .j-scroll > table { table-layout: fixed; }
+  .j-scroll > table th:first-child { width: 150px; }
+  .j-scroll > table.j-pay th:nth-child(2) { width: 130px; }
+  .j-scroll > table.j-pay th:nth-child(3) { width: 200px; }
+  .j-scroll > table.j-pay th:nth-child(4) { width: 100px; }
+  .j-pay td.lbl { overflow: visible; }
   /* the label column stays put while the figures swipe sideways under it */
   .j-scroll > table th:first-child, .j-scroll > table td:first-child { position: sticky; left: 0; z-index: 1; background: var(--surface); box-shadow: 1px 0 0 var(--line); }
   .j-scroll > table thead th:first-child { background: var(--surface-2); }
