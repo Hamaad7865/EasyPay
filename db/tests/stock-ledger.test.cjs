@@ -107,6 +107,34 @@ function compile(file, stubs = {}) {
     check('L4 a transfer\'s movements name it, at both branches', docs.length === 2 && docs.every((m) => m.doc_kind === 'transfer' && m.doc_no === 'TR-0001' && m.doc_id === transfer), JSON.stringify(docs.map((m) => m.doc_kind + ':' + m.doc_no)));
     check('L4 a delivery that is not there, and a movement with none, name no document', both.filter((m) => m.reason === 'receive' || m.reason === 'adjust').every((m) => m.doc_kind === null && m.doc_no === null));
     check('L4 each way the page links is a known place', docsHref(docs[0]) === '/backoffice/transfers/' + transfer, docsHref(docs[0]));
+    // L4b the documents the owner asked for: the receipt a till sale is made on, and the invoice a sale is made against
+    const fanta = (await one(`insert into items (tenant_id, name, price, cost, track_stock, category_id) values ($1,'Fanta',10000,4000,true,$2) returning id`, [tid, cat])).id;
+    await c.query(`select stock_move($1,$2,$3,null,5000,'receive',null,'delivery',$4,$5,null)`, [tid, store, fanta, id(), emp]);
+    await c.query(`update stock_movements set created_at = now() - interval '2 days' where tenant_id = $1 and item_id = $2`, [tid, fanta]);
+    const dev = (await one(`insert into pos_devices (tenant_id, store_id, name, code) values ($1,$2,'T1','T1') returning id`, [tid, store])).id;
+    const cash = ((await one(`select id from payment_types where tenant_id = $1 and deleted_at is null order by name = 'Cash' desc limit 1`, [tid]))
+      ?? (await one(`insert into payment_types (tenant_id, name) values ($1,'Cash') returning id`, [tid]))).id;
+    const op = (type, payload) => ({ op_id: id(), type, payload });
+    const tk = id(), rc = id();
+    await c.query('SET LOCAL ROLE app_user');
+    await c.query(`select set_config('app.tenant_id', $1, true)`, [tid]);
+    const pushed = (await c.query('select sync_push($1, $2::jsonb) as r', [emp, JSON.stringify([
+      op('ticket.create', { id: tk, store_id: store }),
+      op('ticket.add_line', { id: id(), ticket_id: tk, item_id: fanta, qty: 1000 }),
+      op('receipt.create', { id: rc, ticket_id: tk, store_id: store, device_id: dev, number: 'SL-1', device_seq: 1, device_time: new Date().toISOString(), payments: [{ payment_type_id: cash, amount: 10000 }] }),
+    ])])).rows[0].r;
+    await c.query('RESET ROLE');
+    check('L4b the till sale was made', pushed[pushed.length - 1].status === 'applied', JSON.stringify(pushed[pushed.length - 1]));
+    const invoice = (await one(`insert into invoices (tenant_id, store_id, status, number, issued_at) values ($1,$2,'issued','INV-T001', now()) returning id`, [tid, store])).id;
+    await c.query(`select stock_move($1,$2,$3,null,-1000,'sale',null,'invoice',$4,$5,null)`, [tid, store, fanta, invoice, emp]);
+    const fs = await ask({ item: fanta }, 500, store);
+    const bySale = fs.filter((m) => m.reason === 'sale');
+    const rcpt = bySale.find((m) => m.doc_kind === 'receipt'), inv = bySale.find((m) => m.doc_kind === 'invoice');
+    check('L4b a till sale names its receipt', rcpt && rcpt.doc_no === 'SL-1' && rcpt.doc_id === rc, JSON.stringify(bySale.map((m) => [m.doc_kind, m.doc_no])));
+    check('L4b a sale made against an invoice names the INV number, and links to it', inv && inv.doc_no === 'INV-T001' && inv.doc_id === invoice && docsHref(inv) === '/backoffice/invoices/' + invoice, JSON.stringify(inv));
+    check('L4b and the two sales leave 5 -> 4 -> 3', fs.slice().reverse().map((m) => m.after).join() === '5000,4000,3000', fs.slice().reverse().map((m) => m.after).join());
+    check('L4b the receipt link opens the Receipts page on it', docsHref(rcpt) === '/backoffice/receipts?r=' + rc, docsHref(rcpt));
+
     check('L5 a manual adjustment keeps who and why', (await ask({ variant: va, reason: 'adjust' }, 500, store)).map((m) => m.note).sort().join() === 'Correction,Received stock' && small.find((m) => m.id === out).who !== undefined);
     check('L6 the limit cuts the newest first', (await ask({ variant: va }, 2, store)).length === 2);
   } finally {

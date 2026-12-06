@@ -2339,19 +2339,19 @@ html:has(.import-dialog[open]) { overflow: hidden; }
 .adj-picked { display: flex; align-items: center; gap: 4px; min-height: 36px; flex-wrap: wrap; }
 .adj-picked .btn-link { margin-left: auto; }
 .adj-found { display: flex; flex-direction: column; margin-top: 6px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface); overflow: hidden; }
-.adj-found > button, .adj-found > span { text-align: left; padding: 8px 12px; border: 0; border-bottom: 1px solid var(--line); background: transparent; font: inherit; color: var(--ink); cursor: pointer; border-radius: 0; box-shadow: none; height: auto; }
+.bo-main .adj-found > button, .adj-found > span { text-align: left; padding: 8px 12px; border: 0; border-bottom: 1px solid var(--line); background: transparent; font: inherit; color: var(--ink); cursor: pointer; border-radius: 0; box-shadow: none; height: auto; }
 .adj-found > span { cursor: default; }
-.adj-found > button:hover { background: var(--accent-soft); }
+.bo-main .adj-found > button:hover { background: var(--accent-soft); }
 .adj-found > *:last-child { border-bottom: 0; }
 .adj-dir { display: inline-flex; gap: 6px; }
-.adj-dir button { width: 40px; height: 36px; padding: 0; display: inline-flex; align-items: center; justify-content: center; border: 1px solid var(--line-strong); background: var(--surface); color: var(--ink2); border-radius: var(--radius-sm); box-shadow: none; cursor: pointer; }
-.adj-dir button svg { width: 16px; height: 16px; }
-.adj-dir button.on.in { border-color: var(--green); background: var(--green-bg); color: var(--green); }
-.adj-dir button.on.out { border-color: var(--red); background: var(--red-bg); color: var(--red); }
+.bo-main .adj-dir button { width: 40px; height: 36px; padding: 0; display: inline-flex; align-items: center; justify-content: center; border: 1px solid var(--line-strong); background: var(--surface); color: var(--ink2); border-radius: var(--radius-sm); box-shadow: none; cursor: pointer; }
+.bo-main .adj-dir button svg { width: 16px; height: 16px; }
+.bo-main .adj-dir button.on.in { border-color: var(--green); background: var(--green-bg); color: var(--green); }
+.bo-main .adj-dir button.on.out { border-color: var(--red); background: var(--red-bg); color: var(--red); }
 .adj-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
-.adj-chips button { height: 26px; padding: 0 10px; border: 1px solid var(--line-strong); background: var(--bg); color: var(--ink2); border-radius: 999px; font-size: 12px; font-weight: 500; box-shadow: none; cursor: pointer; }
-.adj-chips button:hover { background: var(--well); }
-.adj-chips button.on { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+.bo-main .adj-chips button { height: 26px; padding: 0 10px; border: 1px solid var(--line-strong); background: var(--bg); color: var(--ink2); border-radius: 999px; font-size: 12px; font-weight: 500; box-shadow: none; cursor: pointer; }
+.bo-main .adj-chips button:hover { background: var(--well); }
+.bo-main .adj-chips button.on { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
 .adj-hint { margin: 8px 0 0; font-size: 12px; }
 .adj-go { grid-column: 1 / -1; display: flex; align-items: center; justify-content: flex-end; gap: 14px; }
 .adj-after { font-weight: 600; font-variant-numeric: tabular-nums; color: var(--ink2); }

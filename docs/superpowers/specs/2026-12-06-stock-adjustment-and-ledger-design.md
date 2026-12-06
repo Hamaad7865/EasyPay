@@ -55,9 +55,10 @@ page; **a caption under it reads "INV-0650 · Click to open"**; a click opens th
   delay (~110 ms) and close delay (~140 ms) so crossing rows does not flicker; placed beside the link and kept on
   screen; a small pop animation, off under reduced motion; Esc and moving away close it.
 - Speed: slips are cached on the page once loaded, and fetched when the pointer enters the row.
-- Receipts and invoices show **the paper as printed** (the same renderers as the Receipts pop-up, `PaperPreview` and
-  `receipt-doc`, and the invoice's own print view). A transfer or count shows a short slip (number, branch, date,
-  lines).
+- A receipt shows **the paper as printed** (the Receipts pop-up's own renderer, `openReceipt`). An invoice, a transfer, a
+  delivery and a count show a **compact paper of their own** (`web/lib/slips.ts`, drawn by the same `PaperPreview`): for an
+  invoice its lines and the figures it keeps, not the A4 print view; for the others the number, date, a line about it and
+  what it moved.
 - A read-only route returns the slip's data for one document. It is scoped to the tenant, answers only to someone who
   may see stock and, for a receipt or invoice, the permission that page needs. Anything else is refused.
 
@@ -75,8 +76,9 @@ Restaurant Stock page, the tablet, the Claude connector (`web/lib/assistant`), t
   form only with `stock.adjust`.
 - The page checked in the browser with the demo shop (light and dark), peek included.
 
-## Open points the plan must settle by reading code
-- Which `ref_type` a count and a purchase-order delivery write (`delivery` is seen for a receive; counts are
-  written with no ref by `stock_count_item` and may need the count's id carried): if a count carries none, its
-  Document cell is empty and says Count in the badge. No change to the counts engine is made for this.
-- The invoice paper: reuse `invoices/[id]/print` rendering inside the peek, or its issued view.
+## Settled by reading the code
+- A count writes `ref_type = 'count'` with the count's id, a delivery `'delivery'` with the delivery's id (its page is its
+  order's, and a delivery nobody ordered has none), a transfer `'transfer'`; a till sale `'receipt'`, an invoice `'invoice'`.
+  A deposit's movements (`'deposit'`) are not given a document yet.
+- Not run when this was committed: the database was out of reach from the build machine, so `MOVES_SQL`, the peek route's
+  queries and `db/tests/stock-ledger.test.cjs` have been typechecked only. Run that suite on dev-review before any tag.

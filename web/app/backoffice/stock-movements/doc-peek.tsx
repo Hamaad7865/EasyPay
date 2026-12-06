@@ -93,7 +93,10 @@ export function DocPeek({ kind, id, href, label, children }: { kind: string; id:
   useEffect(() => {
     if (!open) return;
     const esc = (e: KeyboardEvent) => e.key === "Escape" && dismiss();
-    const away = () => dismiss();
+    // the page scrolling takes the peek away from its link; the paper scrolling inside it (a long one) does not
+    const away = (e: Event) => {
+      if (!(e.target instanceof Node && box.current?.contains(e.target))) dismiss();
+    };
     window.addEventListener("keydown", esc);
     window.addEventListener("scroll", away, true);
     return () => {

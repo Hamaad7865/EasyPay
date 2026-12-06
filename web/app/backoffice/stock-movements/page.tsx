@@ -100,8 +100,9 @@ export default async function MovementsPage({ searchParams }: { searchParams: Se
     <div>
       {head}
       <Flash sp={sp} />
+      {/* keyed on the line saying it was recorded: the form starts empty again, and a refusal keeps what was typed */}
       {d.may.adjust && (
-        <AdjustForm options={options} branches={d.all.map((b) => ({ id: b.id, name: b.name }))} working={d.working?.id ?? null} action={adjustStock} back={PATH + moveQuery(f)} />
+        <AdjustForm key={one(sp.ok)} options={options} branches={d.all.map((b) => ({ id: b.id, name: b.name }))} working={d.working?.id ?? null} action={adjustStock} back={PATH + moveQuery(f)} />
       )}
       <Card>
         <form method="get" action={PATH} className="bo-toolbar" style={{ margin: 0 }}>
