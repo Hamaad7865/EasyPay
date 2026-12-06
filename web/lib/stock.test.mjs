@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { ADJUST_REASONS, adjustProblem, isLow, lineValue, margin, MOVE_LABEL, reorderList, stockStatus, stockTotals, suggestedQty, units, valueBy } from "./stock.ts";
+import { ADJUST_CHIPS, ADJUST_REASONS, adjustPlan, adjustProblem, MOVE_BADGE, isLow, lineValue, margin, MOVE_LABEL, reorderList, stockStatus, stockTotals, suggestedQty, units, valueBy } from "./stock.ts";
 
 let failures = 0;
 function check(name, fn) {
@@ -137,6 +137,35 @@ check("margin is profit over sales, and nothing when there are no sales to divid
   assert.equal(margin(100000, 62000), 0.38);
   assert.equal(margin(0, 0), null);
   assert.equal(margin(-5000, -3000), null);
+});
+
+// ---- stock put in or taken out by hand ----
+check("a hand adjustment needs a direction, a reason that goes that way, and a note", () => {
+  assert.deepEqual(adjustPlan("in", "adjust", " Received stock "), { ok: true, reason: "adjust", dir: "in", note: "Received stock" });
+  assert.deepEqual(adjustPlan("out", "damaged", "Dropped"), { ok: true, reason: "damaged", dir: "out", note: "Dropped" });
+  assert.equal(adjustPlan("", "adjust", "x").ok, false);
+  assert.equal(adjustPlan("sideways", "adjust", "x").ok, false);
+});
+check("a reason with a way of its own refuses the other way", () => {
+  assert.equal(adjustPlan("in", "damaged", "x").ok, false);
+  assert.equal(adjustPlan("out", "found", "x").ok, false);
+  assert.equal(adjustPlan("in", "found", "x").ok, true);
+});
+check("an unknown reason and an empty note are refused with a sentence", () => {
+  const a = adjustPlan("in", "sale", "x");
+  assert.equal(a.ok === false && a.problem, "Pick the reason.");
+  const b = adjustPlan("in", "adjust", "   ");
+  assert.equal(b.ok === false && /reason/.test(b.problem), true);
+});
+check("a note is held to 120 characters", () => {
+  const a = adjustPlan("out", "lost", "x".repeat(300));
+  assert.equal(a.ok && a.note.length, 120);
+});
+check("every chip is a way the rules accept", () => {
+  for (const c of ADJUST_CHIPS) assert.equal(adjustPlan(c.dir, c.reason, c.label).ok, true, c.label);
+});
+check("every reason a movement can have wears a badge", () => {
+  for (const code of Object.keys(MOVE_LABEL)) assert.ok(MOVE_BADGE[code], code);
 });
 
 process.exitCode = failures ? 1 : 0;

@@ -25,29 +25,72 @@ export function moveQuery(f: MoveFilters): string {
   return s ? "?" + s : "";
 }
 
+// What a movement came from, for the Document column: the kind of document, its id, its number, and where its page is
+// (a delivery's page is its order's, and a delivery nobody ordered has none).
+export type DocKind = "receipt" | "invoice" | "transfer" | "delivery" | "count";
 export type Move = {
-  id: string; at: string; item: string; variant: string | null; qty: number; reason: string;
-  unit_cost: string | null; who: string | null; note: string | null; receipt: string | null; branch: string;
+  id: string; at: string; item: string; variant: string | null; qty: number; reason: string; after: number;
+  unit_cost: string | null; who: string | null; note: string | null; branch: string;
+  doc_kind: DocKind | null; doc_id: string | null; doc_no: string | null; doc_page: string | null;
 };
+
+// Where a document's page is, as the Document link goes there; null when there is none.
+export function docHref(m: Pick<Move, "doc_kind" | "doc_id" | "doc_page">): string | null {
+  if (!m.doc_kind || !m.doc_id) return null;
+  switch (m.doc_kind) {
+    case "receipt": return "/backoffice/receipts?r=" + m.doc_id;
+    case "invoice": return "/backoffice/invoices/" + m.doc_id;
+    case "transfer": return "/backoffice/transfers/" + m.doc_id;
+    case "count": return "/backoffice/stock-counts/" + m.doc_id;
+    case "delivery": return m.doc_page ? "/backoffice/purchase-orders/" + m.doc_page : null;
+  }
+}
 
 // $1 tenant, $2 product, $3 variant, $4 reason, $5 person, $6 from, $7 to (days in the shop's time zone), $8 how many,
 // $9 the branch or null
+//
+// "after" is what the branch held of that product (that variant) right after the movement: what it holds now, less
+// everything that came after it. The sum runs over the line's whole history, so the product, variant and branch
+// filters are inside it (they never split a line) and the reason, person and day filters are outside it (they would).
+// Nothing is stored: a movement written years ago has its figure as soon as this is asked.
 export const MOVES_SQL = `
-  select m.id, m.created_at as at, i.name as item, v.name as variant, m.qty, m.reason, m.unit_cost, e.name as who, m.note,
-         case when m.ref_type = 'receipt' then r.number end as receipt, s.name as branch
-    from stock_movements m
-    join stores s on s.tenant_id = m.tenant_id and s.id = coalesce(m.store_id, first_store($1))
-    join items i on i.tenant_id = m.tenant_id and i.id = m.item_id
-    left join item_variants v on v.tenant_id = m.tenant_id and v.id = m.variant_id
-    left join employees e on e.tenant_id = m.tenant_id and e.id = m.employee_id
-    left join receipts r on r.tenant_id = m.tenant_id and r.id = m.receipt_id
-   where m.tenant_id = $1 and m.deleted_at is null and ($9::uuid is null or s.id = $9::uuid)
-     and ($2::uuid is null or m.item_id = $2::uuid)
-     and ($3::uuid is null or m.variant_id = $3::uuid)
-     and ($4::text is null or m.reason = $4::text)
+  with mv as (
+    select m.id, m.created_at, m.item_id, m.variant_id, m.qty, m.reason, m.unit_cost, m.employee_id, m.note,
+           m.ref_type, m.ref_id, m.receipt_id, s.id as sid, s.name as branch, s.timezone as tz,
+           coalesce(l.qty, 0) - coalesce(sum(m.qty) over (
+             partition by s.id, m.item_id, m.variant_id order by m.created_at desc, m.id desc
+             rows between unbounded preceding and 1 preceding), 0) as after
+      from stock_movements m
+      join stores s on s.tenant_id = m.tenant_id and s.id = coalesce(m.store_id, first_store($1))
+      left join stock_levels l on l.tenant_id = m.tenant_id and l.store_id = s.id and l.item_id = m.item_id
+                              and l.variant_id is not distinct from m.variant_id
+     where m.tenant_id = $1 and m.deleted_at is null and ($9::uuid is null or s.id = $9::uuid)
+       and ($2::uuid is null or m.item_id = $2::uuid)
+       and ($3::uuid is null or m.variant_id = $3::uuid)
+  )
+  select m.id, m.created_at as at, i.name as item, v.name as variant, m.qty, m.reason, m.after::int as after, m.unit_cost, e.name as who, m.note,
+         m.branch,
+         case when m.ref_type = 'receipt' and r.id is not null then 'receipt'
+              when m.ref_type = 'invoice' and n.id is not null then 'invoice'
+              when m.ref_type = 'transfer' and t.id is not null then 'transfer'
+              when m.ref_type = 'delivery' and d.id is not null then 'delivery'
+              when m.ref_type = 'count' and k.id is not null then 'count' end as doc_kind,
+         coalesce(r.id, n.id, t.id, d.id, k.id) as doc_id,
+         coalesce(r.number, n.number, t.number, d.number, k.number) as doc_no,
+         d.order_id as doc_page
+    from mv m
+    join items i on i.tenant_id = $1 and i.id = m.item_id
+    left join item_variants v on v.tenant_id = $1 and v.id = m.variant_id
+    left join employees e on e.tenant_id = $1 and e.id = m.employee_id
+    left join receipts r on r.tenant_id = $1 and r.id = m.receipt_id and m.ref_type = 'receipt'
+    left join invoices n on n.tenant_id = $1 and n.id = m.ref_id and m.ref_type = 'invoice'
+    left join stock_transfers t on t.tenant_id = $1 and t.id = m.ref_id and m.ref_type = 'transfer'
+    left join deliveries d on d.tenant_id = $1 and d.id = m.ref_id and m.ref_type = 'delivery'
+    left join stock_counts k on k.tenant_id = $1 and k.id = m.ref_id and m.ref_type = 'count'
+   where ($4::text is null or m.reason = $4::text)
      and ($5::uuid is null or m.employee_id = $5::uuid)
-     and ($6::date is null or (m.created_at at time zone s.timezone)::date >= $6::date)
-     and ($7::date is null or (m.created_at at time zone s.timezone)::date <= $7::date)
+     and ($6::date is null or (m.created_at at time zone m.tz)::date >= $6::date)
+     and ($7::date is null or (m.created_at at time zone m.tz)::date <= $7::date)
    order by m.created_at desc, m.id desc
    limit $8`;
 

@@ -118,6 +118,61 @@ export const MOVE_LABEL: Record<string, string> = {
   transfer_in: "Arrived from a branch",
 };
 
+// The badge a movement wears in the ledger: a short word and a tone (the badge classes: blue, amber, green, red,
+// or none for grey). A sale is blue as an invoice is; what left the shop for no sale is red.
+export const MOVE_BADGE: Record<string, [string, "blue" | "amber" | "green" | "red" | ""]> = {
+  sale: ["Sale", "blue"],
+  refund: ["Return", "blue"],
+  receive: ["Received", "green"],
+  opening: ["Opening", "green"],
+  found: ["Found", "green"],
+  count: ["Count", ""],
+  adjust: ["Adjustment", ""],
+  damaged: ["Damaged", "red"],
+  expired: ["Expired", "red"],
+  lost: ["Lost", "red"],
+  internal: ["Used", "red"],
+  supplier_return: ["To supplier", "red"],
+  deposit: ["Deposit", ""],
+  deposit_release: ["Deposit", ""],
+  transfer_out: ["Transfer", "amber"],
+  transfer_in: ["Transfer", "amber"],
+};
+
+// ---- stock put in or taken out by hand (the Movements page's form) ----
+export type Direction = "in" | "out";
+export const REASON_MAX = 120;
+
+// The quick reasons under the form's reason box. A chip fills the box and says which reason is written: the six
+// the loss reports know keep their own code; Correction and Received stock are an adjustment with the typed note.
+export const ADJUST_CHIPS: { label: string; reason: string; dir: Direction }[] = [
+  { label: "Received stock", reason: "adjust", dir: "in" },
+  { label: "Found", reason: "found", dir: "in" },
+  { label: "Correction", reason: "adjust", dir: "in" },
+  { label: "Damaged", reason: "damaged", dir: "out" },
+  { label: "Expired", reason: "expired", dir: "out" },
+  { label: "Lost or stolen", reason: "lost", dir: "out" },
+  { label: "Used in the shop", reason: "internal", dir: "out" },
+  { label: "Returned to supplier", reason: "supplier_return", dir: "out" },
+  { label: "Correction", reason: "adjust", dir: "out" },
+];
+
+export type AdjustPlan = { ok: true; reason: string; dir: Direction; note: string } | { ok: false; problem: string };
+
+// What the form sent, held to the rules: a direction, a reason that goes that way (a specific reason has one
+// direction of its own; an adjustment goes either), and a note that says why. The database is not asked to judge it.
+export function adjustPlan(dir: string, reason: string, note: string): AdjustPlan {
+  if (dir !== "in" && dir !== "out") return { ok: false, problem: "Pick + to put stock in or − to take it out." };
+  const own = ADJUST_REASONS.find(([code]) => code === reason);
+  if (reason !== "adjust" && !own) return { ok: false, problem: "Pick the reason." };
+  if (own && own[2] !== dir) {
+    return { ok: false, problem: `${own[1]} takes stock ${own[2] === "out" ? "out" : "in"}: change the direction, or pick another reason.` };
+  }
+  const why = note.trim().slice(0, REASON_MAX);
+  if (!why) return { ok: false, problem: "Type the reason: it explains this movement on the stock ledger." };
+  return { ok: true, reason, dir, note: why };
+}
+
 export const units = (q: number) => (q / 1000).toLocaleString("en-US", { maximumFractionDigits: 3 });
 
 // What stock_adjust refused, as a sentence. Null for anything it did not say.
@@ -137,6 +192,8 @@ export function adjustProblem(code: string, onHand: string): string | null {
       return "Type how many, as a number above zero.";
     case "bad-reason":
       return "Pick the reason.";
+    case "bad-direction":
+      return "That reason does not go that way.";
     default:
       return null;
   }

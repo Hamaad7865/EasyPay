@@ -3,16 +3,20 @@ import { ArrowLeftRight, Download } from "lucide-react";
 import { onlyFor } from "@/lib/tenant";
 import { readTenant } from "@/lib/db";
 import { loadSettings, money } from "@/lib/settings";
-import { MOVE_LABEL, units } from "@/lib/stock";
-import { Card, Empty, one, PageHead, type Search } from "../ui";
-import { type Move, moveFilters, moveParams, moveQuery, MOVES_SQL } from "./moves";
-import { branches, pickedOf } from "@/lib/branch";
+import { MOVE_BADGE, MOVE_LABEL, units } from "@/lib/stock";
+import { Card, Empty, Flash, one, PageHead, type Search } from "../ui";
+import { type Move, docHref, moveFilters, moveParams, moveQuery, MOVES_SQL } from "./moves";
+import { branches, pickedOf, workingBranch } from "@/lib/branch";
 import { BranchPicker } from "../branch-picker";
+import { AdjustForm, type AdjustOption } from "./adjust-form";
+import { adjustStock } from "./adjust";
+import { DocPeek } from "./doc-peek";
 
 const PATH = "/backoffice/stock-movements";
 const MOST = 500;
 
-// Every change to a shop's stock, newest first. Nothing here is edited: a
+// Every change to a shop's stock, newest first, with what each left the branch holding and the document it came
+// from (hover it to peek at it). Above it, a form to put stock in or take it out by hand. Nothing here is edited: a
 // mistake is put right by another movement, and both stay.
 export default async function MovementsPage({ searchParams }: { searchParams: Search }) {
   const sp = await searchParams;
@@ -21,8 +25,14 @@ export default async function MovementsPage({ searchParams }: { searchParams: Se
   const d = await readTenant(ctx.tenantId, async (c) => {
     const all = await branches(c, ctx.tenantId);
     const branch = await pickedOf(all);
+    const working = workingBranch(all, branch);
     const [may, moves, people, picked, shop, settings] = await Promise.all([
-      c.query(`select has_perm($1, 'stock.view') as view, has_perm($1, 'costs.view') as costs`, [ctx.employeeId]),
+      c.query(
+        `select has_perm($1, 'stock.view') as view, has_perm($1, 'costs.view') as costs, has_perm($1, 'stock.adjust') as adjust,
+                (has_perm($1, 'reports.view') or has_perm($1, 'payment.correct') or has_perm($1, 'sale.refund')) as receipts,
+                (has_perm($1, 'reports.view') or has_perm($1, 'invoices.manage')) as invoices`,
+        [ctx.employeeId],
+      ),
       c.query(MOVES_SQL, moveParams(ctx.tenantId, f, MOST + 1, branch?.id ?? null)),
       c.query(`select id, name from employees where tenant_id = $1 and deleted_at is null order by lower(name)`, [ctx.tenantId]),
       c.query(
@@ -34,10 +44,19 @@ export default async function MovementsPage({ searchParams }: { searchParams: Se
       c.query(`select timezone from stores where tenant_id = $1 and id = first_store($1)`, [ctx.tenantId]),
       loadSettings(c, ctx.tenantId),
     ]);
+    // the lines a hand adjustment can be made on: the branch worked on, or the first when looking at all of several
+    // (the form asks which branch then, and shows no quantity)
+    const lines = may.rows[0].view && may.rows[0].adjust
+      ? ((await c.query(`select item_id, variant_id, name, variant, sku, barcode, qty from stock_on_hand($1, $2)`, [ctx.tenantId, (working ?? all[0]).id])).rows as {
+          item_id: string; variant_id: string | null; name: string; variant: string | null; sku: string | null; barcode: string | null; qty: number;
+        }[])
+      : [];
     return {
       all,
       branch,
-      may: may.rows[0] as { view: boolean; costs: boolean },
+      working,
+      lines,
+      may: may.rows[0] as { view: boolean; costs: boolean; adjust: boolean; receipts: boolean; invoices: boolean },
       moves: moves.rows as Move[],
       people: people.rows as { id: string; name: string }[],
       picked: picked.rows[0] as { name: string; variant: string | null } | undefined,
@@ -66,9 +85,24 @@ export default async function MovementsPage({ searchParams }: { searchParams: Se
   const filtered = Boolean(f.item || f.reason || f.who || f.from || f.to);
   // All branches of several: each movement says where
   const where = d.all.length > 1 && !d.branch;
+  const options: AdjustOption[] = d.lines.map((l) => ({
+    key: l.item_id + (l.variant_id ? ":" + l.variant_id : ""),
+    item: l.item_id,
+    variant: l.variant_id,
+    label: l.name + (l.variant ? ", " + l.variant : ""),
+    sku: l.sku,
+    barcode: l.barcode,
+    qty: d.working ? l.qty : null,
+  }));
+  // a document is opened, and peeked at, only by someone who may open that page
+  const canOpen = (m: Move) => (m.doc_kind === "receipt" ? d.may.receipts : m.doc_kind === "invoice" ? d.may.invoices : true);
   return (
     <div>
       {head}
+      <Flash sp={sp} />
+      {d.may.adjust && (
+        <AdjustForm options={options} branches={d.all.map((b) => ({ id: b.id, name: b.name }))} working={d.working?.id ?? null} action={adjustStock} back={PATH + moveQuery(f)} />
+      )}
       <Card>
         <form method="get" action={PATH} className="bo-toolbar" style={{ margin: 0 }}>
           {f.item && <input type="hidden" name="item" value={f.item} />}
@@ -123,12 +157,12 @@ export default async function MovementsPage({ searchParams }: { searchParams: Se
                   <th>Product</th>
                   <th>Variant</th>
                   {where && <th>Branch</th>}
-                  <th>What</th>
+                  <th>Type</th>
                   <th className="num">Quantity</th>
+                  <th className="num">Stock after</th>
                   {d.may.costs && <th className="num">Unit cost</th>}
                   <th>By</th>
                   <th>Note</th>
-                  <th>Receipt</th>
                 </tr>
               </thead>
               <tbody>
@@ -138,15 +172,27 @@ export default async function MovementsPage({ searchParams }: { searchParams: Se
                     <td className="strong">{m.item}</td>
                     <td>{m.variant ?? <span className="muted">One size</span>}</td>
                     {where && <td>{m.branch}</td>}
-                    <td>{MOVE_LABEL[m.reason] ?? m.reason}</td>
+                    <td style={{ whiteSpace: "nowrap" }}>
+                      <span className={"badge " + (MOVE_BADGE[m.reason]?.[1] ?? "")} title={MOVE_LABEL[m.reason] ?? m.reason}>
+                        {MOVE_BADGE[m.reason]?.[0] ?? MOVE_LABEL[m.reason] ?? m.reason}
+                      </span>
+                      {m.doc_kind && m.doc_id && m.doc_no &&
+                        (canOpen(m) ? (
+                          <DocPeek kind={m.doc_kind} id={m.doc_id} href={docHref(m)} label={m.doc_no}>
+                            {m.doc_no}
+                          </DocPeek>
+                        ) : (
+                          <span className="muted" style={{ marginLeft: 8 }}>{m.doc_no}</span>
+                        ))}
+                    </td>
                     <td className="num strong" style={m.qty < 0 ? { color: "var(--red)" } : undefined}>
                       {m.qty > 0 ? "+" : ""}
                       {units(m.qty)}
                     </td>
+                    <td className="num strong" style={m.after < 0 ? { color: "var(--red)" } : undefined}>{units(m.after)}</td>
                     {d.may.costs && <td className="num">{m.unit_cost === null ? <span className="muted">None</span> : money(Math.round(Number(m.unit_cost)), d.decimals)}</td>}
                     <td>{m.who ?? <span className="muted">Till</span>}</td>
                     <td>{m.note ?? ""}</td>
-                    <td>{m.receipt ?? ""}</td>
                   </tr>
                 ))}
               </tbody>

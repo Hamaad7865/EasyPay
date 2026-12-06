@@ -40,14 +40,14 @@ export async function GET(req: Request) {
   });
   // the shop's own clock, written so a spreadsheet reads it as a date and time
   const when = new Intl.DateTimeFormat("sv-SE", { timeZone: d.tz, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" });
-  const head = ["When", "Product", "Variant", ...(d.many ? ["Branch"] : []), "What", "Quantity", ...(d.costs ? ["Unit cost"] : []), "By", "Note", "Receipt"];
+  const head = ["When", "Product", "Variant", ...(d.many ? ["Branch"] : []), "What", "Quantity", "Stock after", ...(d.costs ? ["Unit cost"] : []), "By", "Note", "Document"];
   const lines = [head.map(cell).join(",")];
   for (const m of d.moves) {
     lines.push(
       [
-        when.format(new Date(m.at)), m.item, m.variant, ...(d.many ? [m.branch] : []), MOVE_LABEL[m.reason] ?? m.reason, String(m.qty / 1000),
+        when.format(new Date(m.at)), m.item, m.variant, ...(d.many ? [m.branch] : []), MOVE_LABEL[m.reason] ?? m.reason, String(m.qty / 1000), String(m.after / 1000),
         ...(d.costs ? [m.unit_cost === null ? "" : (Number(m.unit_cost) / 100).toFixed(2)] : []),
-        m.who ?? "Till", m.note, m.receipt,
+        m.who ?? "Till", m.note, m.doc_no,
       ]
         .map(cell)
         .join(","),

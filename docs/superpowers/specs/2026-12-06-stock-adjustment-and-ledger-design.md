@@ -26,11 +26,15 @@ Shown only to someone with `stock.adjust`. It posts to the same server action as
 module so both pages call it). Taking out more than is on hand is refused with the existing sentence.
 A line under the form says a delivery with a cost is received under Purchase orders.
 
-### 2. Migration 0160: `stock_adjust` takes a direction
-Today only `found` can put stock in. 0160 replaces `stock_adjust` (a new migration, never an edit) with an extra
-`p_direction` ('in' | 'out') and accepts the reason `adjust` in either direction, with the typed reason as the note.
-The existing six reasons behave exactly as before, so Stock on hand is unchanged. An addition made this way has no
-unit cost (stock_move's cost stays null): the average cost is not moved. No table changes, nothing a till pulls.
+### 2. No migration: the rules live in the app (owner's rule: no new PL/pgSQL)
+The server action (`web/app/backoffice/stock-movements/adjust.ts`) holds the rules in TypeScript: the quantity, the
+direction, the required reason, which reasons go which way, and the floor (taking out more than is on hand is refused).
+It locks the line with a plain `select ... for update` on `stock_levels`, calls the existing `stock_line_ok` (a
+counted product, a variant chosen) and writes the movement through the existing `stock_move`, which keeps the level
+and the item's total in step. `stock_adjust` is not touched: the tablet's requests call it. The six old reasons
+(damaged, expired, lost, internal, supplier_return, found) are written with their own reason code, so the loss reports
+still see them; Correction and Received stock are written as reason `adjust` with the typed note. Stock put in this
+way has no unit cost, so the average cost does not move.
 
 ### 3. Ledger: Stock after, type badge, Document
 - **Stock after**: the level of that product (and variant) at that branch right after the movement, worked out
@@ -62,8 +66,8 @@ Restaurant Stock page, the tablet, the Claude connector (`web/lib/assistant`), t
 (stays), a stored balance column.
 
 ## Tests
-- db: `stock_adjust` in and out with the new reason, the floor still holding, the six old reasons unchanged, the
-  permission, 120-character note.
+- app: the adjust rules (both directions, the floor, the required reason, a reason that disagrees with the direction,
+  a variant, a product not counted), run against the dev database inside a transaction that is rolled back.
 - db: Stock after across a sale, a count, an adjustment and a transfer equals the level after each, per variant and
   per branch, and the last one equals `stock_levels`.
 - db: an invoice sale's movement resolves to its INV number; a receipt's to its receipt number.
