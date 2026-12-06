@@ -1,20 +1,23 @@
 import Link from "next/link";
 import { tenantContext } from "@/lib/tenant";
 import { readTenant } from "@/lib/db";
-import { isDay } from "@/lib/day";
 import { hasPremium } from "@/lib/plan";
 import { money } from "@/lib/settings";
 import { fmtDay, reportStart, today } from "@/lib/report";
 import { journalData } from "@/lib/journal-db";
-import { buildJournal, COMPARISONS, type Compare, compareRange, type Filters, pctChange, presets, type Ref } from "@/lib/journal";
+import { buildJournal, COMPARISONS, compareRange, pctChange, presets, type Ref } from "@/lib/journal";
+import { activeFilters, parseParams, toQuery } from "@/lib/journal-params";
+import { whatsappNumber } from "@/lib/receipt-doc";
+import { UUID } from "@/lib/action";
 import { pickedOf } from "@/lib/branch";
 import { Card, one, PageHead, type Search } from "../../ui";
 import { BranchPicker } from "../../branch-picker";
 import { Stat } from "../parts";
-import { PrintButton } from "../print-button";
-import { Submit } from "../../busy";
-import { type Line, Payments } from "./payments";
-import { Glide } from "../../eu/glide";
+import { type Line, type Sale, Payments } from "./payments";
+import { JournalBar } from "./bar";
+import { openReceipt } from "../../receipts/data";
+import { ReceiptPopup } from "../../receipts/popup";
+import { PaperPreview } from "../../receipt-design/preview";
 
 // The sales journal (Carfectionist's, after Cashmag's "Journal de ventes"):
 // one period, money received, broken down five ways that all foot to the
@@ -24,8 +27,10 @@ import { Glide } from "../../eu/glide";
 // report's only state, so a link or a print is the same report.
 
 const PATH = "/backoffice/reports/journal";
-const TIME = /^\d{2}:\d{2}$/;
-const minutes = (v: string) => (TIME.test(v) ? Number(v.slice(0, 2)) * 60 + Number(v.slice(3, 5)) : undefined);
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+// "2026-10-20" -> "20 Oct", short enough to sit under a sale number
+const shortDay = (day: string) => `${Number(day.slice(8, 10))} ${MONTHS[Number(day.slice(5, 7)) - 1] ?? ""}`;
+const qtyText = (q: number) => String(Math.round(q) / 1000);
 
 export default async function SalesJournal({ searchParams }: { searchParams: Search }) {
   const sp = await searchParams;
@@ -36,21 +41,17 @@ export default async function SalesJournal({ searchParams }: { searchParams: Sea
     const br = (await pickedOf(l.stores))?.id ?? null;
     const t = (await c.query(`select name, plan from tenants where id = $1`, [ctx.tenantId])).rows[0] as { name: string; plan: string | null };
     const now = today(l.tz);
-    let from = isDay(one(sp.from)) ? one(sp.from) : now;
-    let to = isDay(one(sp.to)) ? one(sp.to) : from;
-    if (to < from) [from, to] = [to, from];
-    const cmp = (COMPARISONS.find((x) => x.key === one(sp.cmp))?.key ?? "none") as Compare;
-    const filters: Filters = {
-      device: one(sp.dev) || undefined, user: one(sp.usr) || undefined, item: one(sp.item) || undefined,
-      from: minutes(one(sp.t0)), to: minutes(one(sp.t1)),
-    };
+    const { range: { from, to }, cmp, filters } = parseParams(sp, now);
     if (!ok || !hasPremium(t.plan)) return { ok, offline: !hasPremium(t.plan), s, now, from, to, cmp, filters, t, l, br };
     const data = await journalData(c, ctx.tenantId, from, to, shop, br);
     const label = shop ? `Sales [${t.name}]` : undefined;
     const j = buildJournal({ ...data, filters, shopLabel: label });
     const range = compareRange(cmp, { from, to });
     const prior = range ? buildJournal({ ...(await journalData(c, ctx.tenantId, range.from, range.to, shop, br)), filters, shopLabel: label }) : null;
-    return { ok, offline: false, s, now, from, to, cmp, filters, t, l, br, j, prior, range, data };
+    // a receipt pressed on: its paper opens over the journal
+    const askedReceipt = one(sp.receipt);
+    const opened = UUID.test(askedReceipt) ? await openReceipt(c, ctx.tenantId, askedReceipt, s, l.stores, shop) : null;
+    return { ok, offline: false, s, now, from, to, cmp, filters, t, l, br, j, prior, range, data, opened, askedReceipt };
   });
   const head = (
     <PageHead title="Sales journal" lede="One period's takings, broken down by sale method, tax, payment, category and person, every part adding up to the same money received.">
@@ -62,13 +63,8 @@ export default async function SalesJournal({ searchParams }: { searchParams: Sea
   const j = d.j;
   const prior = d.prior ?? null;
   const m = (v: number) => money(v, d.s.decimals);
-  const q = (o: Record<string, string>) => {
-    const p = new URLSearchParams({ from: d.from, to: d.to });
-    if (d.cmp !== "none") p.set("cmp", d.cmp);
-    for (const [k, v] of Object.entries({ dev: one(sp.dev), usr: one(sp.usr), item: one(sp.item), t0: one(sp.t0), t1: one(sp.t1) })) if (v) p.set(k, v);
-    for (const [k, v] of Object.entries(o)) v ? p.set(k, v) : p.delete(k);
-    return `${PATH}?${p}`;
-  };
+  // the report's address, as it is: the receipt pop-up and the PDF hang off it
+  const base = toQuery({ range: { from: d.from, to: d.to }, cmp: d.cmp, filters: d.filters }, sp);
   const label = d.from === d.to ? fmtDay(d.from) : `${fmtDay(d.from)} to ${fmtDay(d.to)}`;
   const delta = (now: number, prev: number) => {
     const p = pctChange(now, prev);
@@ -79,60 +75,54 @@ export default async function SalesJournal({ searchParams }: { searchParams: Sea
   const find = <T extends { label: string }>(rows: T[] | undefined, l: string) => rows?.find((r) => r.label === l);
   const merged = <T extends { label: string }>(now: T[], prev: T[] | undefined, zero: (l: string) => T) => (prev ? [...now, ...prev.filter((p) => !now.some((x) => x.label === p.label)).map((p) => zero(p.label))] : now);
   // the Payments card's lines, written out for its part that opens them
-  const sales = (list: Ref[]) =>
-    list.slice(0, 200).map((r) => ({ id: r.id, number: r.number, says: [r.customer, r.earlier ? `sold ${fmtDay(r.day)}` : null].filter(Boolean).join(" · "), amount: m(r.cents) }));
+  const sales = (list: Ref[]): Sale[] =>
+    list.slice(0, 200).map((r) => ({
+      id: r.id, kind: r.kind, number: r.number,
+      href: r.kind === "invoice" ? `/backoffice/invoices/${r.id}` : `/backoffice/receipts?q=${encodeURIComponent(r.number)}`,
+      open: r.kind === "invoice" ? `/backoffice/invoices/${r.id}` : `${PATH}?${base}&receipt=${r.id}`,
+      customer: r.customer, billed: r.earlier ? shortDay(r.day) : null,
+      items: r.items.map((i) => ({ name: i.name, qty: qtyText(i.qty) })), amount: m(r.cents),
+    }));
   const was = (now: number, prev: number | undefined) => (prior ? { amount: m(prev ?? 0), change: delta(now, prev ?? 0) } : undefined);
   const methods = j.payments.map((r) => ({ label: r.label, count: r.refs.length, n: r.n, amount: m(r.cents), before: was(r.cents, find(prior?.payments, r.label)?.cents), sales: sales(r.refs) }));
   const after: Line[] = [];
-  if (j.earlier !== 0 || (prior?.earlier ?? 0) !== 0)
-    after.push({ label: "Paid on earlier sales", note: "in the total already", tone: "muted", count: j.earlierRefs.length, amount: m(j.earlier), before: was(j.earlier, prior?.earlier), sales: sales(j.earlierRefs) });
   if (j.onAccount !== 0 || (prior?.onAccount ?? 0) !== 0)
-    after.push({ label: "On account (not yet paid)", note: `of ${m(j.sold)} sold`, tone: "owed", count: j.onAccountRefs.length, amount: m(j.onAccount), before: was(j.onAccount, prior?.onAccount), sales: sales(j.onAccountRefs) });
+    after.push({ label: "On account (not yet paid)", note: `of ${m(j.sold)} sold`, tone: "owed", divider: true, count: j.onAccountRefs.length, amount: m(j.onAccount), before: was(j.onAccount, prior?.onAccount), sales: sales(j.onAccountRefs) });
+  const dep = d.data!.deposits;
+  // deposits (a shop's): money that came in on goods not yet collected, so not in any figure above; each is listed
+  if (shop && (dep.taken !== 0 || dep.back !== 0))
+    after.push({
+      label: "Deposits / part payments", tone: "muted", divider: true,
+      note: `Not in the total: the goods were not collected yet. ${m(dep.taken)} taken, ${m(dep.back)} given back.`,
+      count: dep.list.length, amount: m(dep.taken - dep.back),
+      sales: dep.list.map((x) => ({
+        id: x.id, kind: "deposit" as const, number: x.number, href: null, open: null, customer: x.customer, billed: null,
+        status: x.status === "collected" ? "collected" : x.status === "cancelled" ? "cancelled" : "open",
+        items: [], amount: m(x.taken - x.back),
+      })),
+    });
+  const earlierLine: Line | null = j.earlier !== 0 || (prior?.earlier ?? 0) !== 0
+    ? { label: "Settled earlier bills", count: j.earlierRefs.length, amount: m(j.earlier), before: was(j.earlier, prior?.earlier), sales: sales(j.earlierRefs) }
+    : null;
   const p = presets(d.now);
   const f = d.data!.facets;
+  const presetRows = p.map((x) => ({ key: x.key, label: x.label, from: x.range.from, to: x.range.to }));
+  const compares = COMPARISONS.map((x) => {
+    const r = compareRange(x.key, { from: d.from, to: d.to });
+    return { key: x.key, label: r ? `${x.label} · ${r.from === r.to ? fmtDay(r.from) : `${fmtDay(r.from)} to ${fmtDay(r.to)}`}` : x.label };
+  });
+  const o = d.opened ?? null;
+  const longOf = new Intl.DateTimeFormat("en-GB", { timeZone: d.l.tz, day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+  const closeHref = `${PATH}?${base}`;
   return (
     <div>
       {head}
-      <form method="get" action={PATH} className="filters no-print" style={{ display: "flex", flexWrap: "wrap", gap: 10, alignItems: "flex-end", marginBottom: 16 }}>
-        <Glide as="span" className="seg">
-          {p.map((x) => (
-            <Link key={x.key} href={q({ from: x.range.from, to: x.range.to })} className={d.from === x.range.from && d.to === x.range.to ? "on" : undefined}>{x.label}</Link>
-          ))}
-        </Glide>
-        <label className="field" style={{ margin: 0 }}>From<input type="date" name="from" defaultValue={d.from} /></label>
-        <label className="field" style={{ margin: 0 }}>To<input type="date" name="to" defaultValue={d.to} /></label>
-        <label className="field" style={{ margin: 0 }}>
-          Compare with
-          <select name="cmp" defaultValue={d.cmp}>
-            {COMPARISONS.map((x) => <option key={x.key} value={x.key}>{x.label}</option>)}
-          </select>
-        </label>
-        <label className="field" style={{ margin: 0 }}>
-          Till
-          <select name="dev" defaultValue={one(sp.dev)}>
-            <option value="">All tills</option>
-            {f.devices.map((x) => <option key={x} value={x}>{x}</option>)}
-          </select>
-        </label>
-        <label className="field" style={{ margin: 0 }}>
-          Rung up by
-          <select name="usr" defaultValue={one(sp.usr)}>
-            <option value="">Everyone</option>
-            {f.users.map((x) => <option key={x} value={x}>{x}</option>)}
-          </select>
-        </label>
-        <label className="field" style={{ margin: 0 }}>
-          With the {shop ? "product" : "item"}
-          <select name="item" defaultValue={one(sp.item)}>
-            <option value="">Any</option>
-            {f.items.map((x) => <option key={x} value={x}>{x}</option>)}
-          </select>
-        </label>
-        <label className="field" style={{ margin: 0 }}>From hour<input type="time" name="t0" defaultValue={one(sp.t0)} /></label>
-        <label className="field" style={{ margin: 0 }}>To hour<input type="time" name="t1" defaultValue={one(sp.t1)} /></label>
-        <Submit className="btn-quiet">Show</Submit>
-        <PrintButton />
-      </form>
+      <JournalBar
+        path={PATH}
+        params={{ from: d.from, to: d.to, cmp: d.cmp, dev: one(sp.dev), usr: one(sp.usr), item: one(sp.item), t0: one(sp.t0), t1: one(sp.t1) }}
+        presets={presetRows} today={d.now} compares={compares} facets={f}
+        itemWord={shop ? "product" : "item"} badge={activeFilters(sp)} pdfHref={`${PATH}/pdf?${base}`}
+      />
 
       <div style={{ marginBottom: 14 }}>
         <div className="muted" style={{ fontSize: 12, fontWeight: 700, letterSpacing: "0.1em", textTransform: "uppercase" }}>{d.t.name}</div>
@@ -155,7 +145,7 @@ export default async function SalesJournal({ searchParams }: { searchParams: Sea
       )}
 
       <Card title="Sale methods" flush>
-        <table>
+        <div className="j-scroll"><table>
           <thead><tr><th>Sale method</th><th className="num">Sales</th><th className="num">Excl. tax</th><th className="num">Incl. tax</th>{priorHead}</tr></thead>
           <tbody>
             {merged(j.methods, prior?.methods, (l) => ({ label: l, n: 0, excl: 0, incl: 0 })).map((r) => (
@@ -163,32 +153,43 @@ export default async function SalesJournal({ searchParams }: { searchParams: Sea
             ))}
           </tbody>
           <tfoot><tr><td>Total</td><td className="num">{j.bills}</td><td className="num">{m(j.excl)}</td><td className="num">{m(j.incl)}</td>{priorCell(j.incl, prior?.incl)}</tr></tfoot>
-        </table>
+        </table></div>
       </Card>
 
       <Card title="Taxes" flush>
-        <table>
-          <thead><tr><th>Tax</th><th className="num">Tax</th><th className="num">Excl. tax</th><th className="num">Incl. tax</th>{priorHead}</tr></thead>
+        <div className="j-scroll"><table>
+          <thead><tr><th>Label</th><th className="num">Rate</th><th className="num">Tax</th><th className="num">Discount</th><th className="num">Excl. tax</th><th className="num">Incl. tax</th>{priorHead}</tr></thead>
           <tbody>
             {j.taxes.map((r) => (
-              <tr key={r.label}><td className="strong">{r.label}</td><td className="num">{m(r.tax)}</td><td className="num">{m(r.excl)}</td><td className="num strong">{m(r.incl)}</td>{priorCell(r.incl, find(prior?.taxes, r.label)?.incl)}</tr>
+              <tr key={r.label}>
+                <td className="strong">{r.name}</td>
+                <td className="num muted">{r.pct}</td>
+                <td className="num">{m(r.tax)}</td>
+                <td className="num" style={{ fontStyle: "italic", color: r.discount ? "var(--amber)" : undefined }}>{r.discount ? m(r.discount) : "—"}</td>
+                <td className="num">{m(r.excl)}</td>
+                <td className="num strong">{m(r.incl)}</td>
+                {priorCell(r.incl, find(prior?.taxes, r.label)?.incl)}
+              </tr>
             ))}
           </tbody>
-          <tfoot><tr><td>Total</td><td className="num">{m(j.vat)}</td><td className="num">{m(j.excl)}</td><td className="num">{m(j.incl)}</td>{priorCell(j.incl, prior?.incl)}</tr></tfoot>
-        </table>
+          <tfoot><tr><td>Total</td><td /><td className="num">{m(j.vat)}</td><td className="num">{j.taxes.some((t) => t.discount) ? m(j.taxes.reduce((a, t) => a + t.discount, 0)) : "—"}</td><td className="num">{m(j.excl)}</td><td className="num">{m(j.incl)}</td>{priorCell(j.incl, prior?.incl)}</tr></tfoot>
+        </table></div>
       </Card>
 
       <Card title="Payments" flush>
         <Payments methods={methods} total={{ label: "Total", amount: m(j.received), before: was(j.received, prior?.received), sales: [] }} after={after} compared={!!prior} />
-        {shop && (d.data!.deposits.taken !== 0 || d.data!.deposits.back !== 0) && (
-          <p className="muted" style={{ padding: "10px 16px", margin: 0, fontSize: 12.5 }}>
-            Deposits: {m(d.data!.deposits.taken)} taken and {m(d.data!.deposits.back)} given back, not in these figures.
-          </p>
-        )}
       </Card>
 
+      {/* Money that arrived in these days but settled a sale made earlier. It IS in the Payments total (the drawer took it);
+          it stands apart so the takings and the days' sales reconcile by eye: this is why the two can differ. */}
+      {earlierLine && (
+        <Card title="Settled earlier bills" lede="Money received in these days on sales made before them. It is already in the Payments total.">
+          <Payments first="Bill" methods={[earlierLine]} total={{ label: "Total", amount: m(j.earlier), before: was(j.earlier, prior?.earlier), sales: [] }} after={[]} compared={!!prior} />
+        </Card>
+      )}
+
       <Card title="Categories" flush>
-        <table>
+        <div className="j-scroll"><table>
           <thead><tr><th>Category</th><th className="num">Quantity</th><th className="num">%</th><th className="num">Excl. tax</th><th className="num">Incl. tax</th>{priorHead}</tr></thead>
           <tbody>
             {merged(j.categories, prior?.categories, (l) => ({ label: l, qty: 0, pct: 0, excl: 0, incl: 0 })).map((r) => (
@@ -203,11 +204,11 @@ export default async function SalesJournal({ searchParams }: { searchParams: Sea
             ))}
           </tbody>
           <tfoot><tr><td>Total</td><td /><td /><td className="num">{m(j.excl)}</td><td className="num">{m(j.incl)}</td>{priorCell(j.incl, prior?.incl)}</tr></tfoot>
-        </table>
+        </table></div>
       </Card>
 
       <Card title="People" lede="Who took the money" flush>
-        <table>
+        <div className="j-scroll"><table>
           <thead><tr><th>Person</th><th className="num">Sales</th><th className="num">Excl. tax</th><th className="num">Incl. tax</th>{priorHead}</tr></thead>
           <tbody>
             {merged(j.users, prior?.users, (l) => ({ label: l, n: 0, excl: 0, incl: 0 })).map((r) => (
@@ -215,8 +216,27 @@ export default async function SalesJournal({ searchParams }: { searchParams: Sea
             ))}
           </tbody>
           <tfoot><tr><td>Total</td><td /><td className="num">{m(j.excl)}</td><td className="num">{m(j.incl)}</td>{priorCell(j.incl, prior?.incl)}</tr></tfoot>
-        </table>
+        </table></div>
       </Card>
+      {d.askedReceipt && !o && <div className="note warn">That receipt is not there any more. It may have been removed.</div>}
+      {o && (
+        <ReceiptPopup
+          key={o.id}
+          title={`${o.type === "refund" ? "Refund" : "Receipt"} ${o.number}`}
+          subtitle={[longOf.format(new Date(o.at)), o.store_name, o.till, o.customer?.name].filter(Boolean).join(" · ")}
+          close={closeHref}
+          text={o.text}
+          whatsapp={whatsappNumber(o.customer?.phone)}
+          email={o.customer?.email ?? null}
+          subject={`${o.type === "refund" ? "Refund" : "Receipt"} ${o.number}`}
+          foot={<Link href={`/backoffice/receipts?q=${encodeURIComponent(o.number)}`} className="btn-quiet">Open in Receipts to correct or sign off</Link>}
+        >
+          <div className="rc-paper">
+            <PaperPreview lines={o.paper.lines} columns={48} logo={o.paper.logo} logoAt={o.paper.logoAt} logoAlign={o.paper.logoAlign} />
+            <p className="muted rc-paper-note">A copy, as the till prints one.</p>
+          </div>
+        </ReceiptPopup>
+      )}
     </div>
   );
 }
