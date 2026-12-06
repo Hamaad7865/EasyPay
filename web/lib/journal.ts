@@ -37,6 +37,7 @@ export type Doc = {
   customer: string | null; // the customer's id
   method: string | null; // a restaurant's order type; a shop: null
   inPeriod: boolean; // sold in the period (false: an earlier sale paid on now)
+  kind?: "receipt" | "invoice"; // what paper it is: a till receipt (the default) or an invoice (0159)
 };
 
 export type Line = {
@@ -47,6 +48,9 @@ export type Line = {
   excl: number; // the line's share of the sale before VAT: weights only
   tax: number; // its VAT: a weight only
   rate: string; // the tax it carries, as named: "VAT 15%", "No tax"
+  discount?: number; // its share of the sale's discount: a weight only, already out of excl
+  rateName?: string; // the same tax as a name ("VAT") and a percentage ("15%"), for the Taxes card's own columns
+  ratePct?: string;
 };
 
 // Money received: at the counter (a receipt's own payment, a refund's money
@@ -72,9 +76,11 @@ export type Input = {
   shopLabel?: string; // a shop's one sale method
 };
 
-export type Ref = { id: string; number: string; customer: string | null; cents: number; day: string; earlier: boolean };
+export type RefItem = { name: string; qty: number }; // qty in thousandths
+export type Ref = { id: string; number: string; customer: string | null; cents: number; day: string; earlier: boolean; kind: "receipt" | "invoice"; items: RefItem[] };
 export type Row = { label: string; n: number; excl: number; incl: number };
-export type TaxRow = { label: string; tax: number; excl: number; incl: number };
+// label is the key (and the words when no split is known); name and pct are what the card shows in Label and Rate
+export type TaxRow = { label: string; name: string; pct: string; discount: number; tax: number; excl: number; incl: number };
 export type CatRow = { label: string; qty: number; pct: number; excl: number; incl: number };
 export type PayRow = { label: string; n: number; cents: number; refs: Ref[] };
 
@@ -166,6 +172,7 @@ export function buildJournal(input: Input): Journal {
 
   const ref = (d: Doc, cents: number): Ref => ({
     id: d.id, number: d.number, customer: d.customer ? (input.customers.get(d.customer) ?? null) : null, cents, day: d.day, earlier: !d.inPeriod,
+    kind: d.kind ?? "receipt", items: (linesOf.get(d.id) ?? []).map((l) => ({ name: l.name, qty: l.qty })),
   });
   const roll = (into: Map<string, Ref>, r: Ref) => {
     const seen = into.get(r.id);
@@ -246,7 +253,7 @@ export function buildJournal(input: Input): Journal {
     const own = linesOf.get(id) ?? [];
     if (own.length === 0 || d.total === 0) {
       // a sale whose lines this tablet never sent: its money is still takings, under no tax and no category
-      const t = taxes.get("No tax known") ?? { label: "No tax known", tax: 0, excl: 0, incl: 0 };
+      const t = taxes.get("No tax known") ?? { label: "No tax known", name: "No tax known", pct: "", discount: 0, tax: 0, excl: 0, incl: 0 };
       t.tax += paidVat; t.excl += paidExcl; t.incl += paid;
       taxes.set("No tax known", t);
       const c = cats.get(UNCATEGORISED) ?? { label: UNCATEGORISED, qty: 0, pct: 0, excl: 0, incl: 0 };
@@ -256,8 +263,11 @@ export function buildJournal(input: Input): Journal {
     }
     const lineExcl = allocate(paidExcl, allocate(docExcl, own.map((l) => l.excl)));
     const lineVat = allocate(paidVat, allocate(d.tax, own.map((l) => l.tax)));
+    // the discount given, in the same share: informational, excl is already after it
+    const lineDisc = allocate(Math.round(own.reduce((a, l) => a + (l.discount ?? 0), 0) * share), own.map((l) => l.discount ?? 0));
     own.forEach((l, i) => {
-      const t = taxes.get(l.rate) ?? { label: l.rate, tax: 0, excl: 0, incl: 0 };
+      const t = taxes.get(l.rate) ?? { label: l.rate, name: l.rateName ?? l.rate, pct: l.ratePct ?? "", discount: 0, tax: 0, excl: 0, incl: 0 };
+      t.discount += lineDisc[i];
       t.tax += lineVat[i];
       t.excl += lineExcl[i];
       t.incl += lineExcl[i] + lineVat[i];

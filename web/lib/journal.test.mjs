@@ -186,5 +186,33 @@ check("periods: presets and comparisons", () => {
   assert.equal(compareRange("none", { from: "2026-01-01", to: "2026-01-01" }), null);
 });
 
+check("taxes: Rate text and Discount, scaled to what was paid and footing to the lines", () => {
+  // a Rs 100 sale + 15% VAT, Rs 20 discount on the line: it came to Rs 92.00 (excl 80, VAT 12), half paid now
+  const d = doc("a", { total: 9200, tax: 1200 });
+  const l = line("a", { excl: 8000, tax: 1200, discount: 2000, rateName: "VAT", ratePct: "15%" });
+  const j = buildJournal(base({ docs: [d], lines: [l], money: [cash("a", 4600)], without: [{ doc: "a", kind: "account", amount: 4600 }] }));
+  foots(j);
+  assert.deepEqual(j.taxes.map((t) => [t.name, t.pct, t.discount, t.excl, t.tax]), [["VAT", "15%", 1000, 4000, 600]]);
+  // a refund's discount is negative, as its money is
+  const r = buildJournal(base({ docs: [doc("r", { type: "refund", total: 9200, tax: 1200 })], lines: [line("r", { excl: 8000, tax: 1200, discount: 2000 })], money: [cash("r", -9200)] }));
+  assert.equal(r.taxes[0].discount, -2000);
+  // old fixtures without the new fields: the label stands in, the rate text is empty
+  const o = buildJournal(base({ docs: [doc("o")], lines: [line("o")], money: [cash("o", 11500)] }));
+  assert.deepEqual([o.taxes[0].name, o.taxes[0].pct, o.taxes[0].discount], ["VAT 15%", "", 0]);
+});
+
+check("refs: kind and items of the sale behind a payment", () => {
+  const docs = [doc("a"), doc("b", { kind: "invoice", customer: "c1" }), doc("c", { inPeriod: false, day: "2026-09-30" })];
+  const lines = [line("a", { name: "Toy" }), line("a", { name: "Ball", qty: 2500 }), line("b", { name: "Desk" })];
+  const j = buildJournal(base({ docs, lines, money: [cash("a", 11500), cash("b", 11500), cash("c", 500)] }));
+  const refs = new Map(j.payments.flatMap((p) => p.refs).map((r) => [r.id, r]));
+  assert.deepEqual(refs.get("a").items, [{ name: "Toy", qty: 1000 }, { name: "Ball", qty: 2500 }]);
+  assert.equal(refs.get("a").kind, "receipt");
+  assert.equal(refs.get("b").kind, "invoice");
+  assert.equal(refs.get("b").customer, "Priya");
+  assert.deepEqual(refs.get("c").items, []); // no lines sent
+  assert.equal(j.earlierRefs[0].kind, "receipt");
+});
+
 console.log(failures ? `${failures} FAILED` : "JOURNAL PASS");
 process.exit(failures ? 1 : 0);

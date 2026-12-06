@@ -38,11 +38,14 @@ type InvRow = { id: string; number: string; total: string; tax_total: string; da
 
 type DocRow = { id: string; number: string; type: "sale" | "refund"; total: string; tax_total: string; refund_of: string | null; day: string; minute: number; device: string | null; employee: string | null; customer_id: string | null; method: string | null };
 
+export type DepositRef = { id: string; number: string; customer: string | null; status: string; taken: number; back: number };
+
 export type JournalData = Omit<Input, "filters" | "shopLabel"> & {
   // account payments in the period on a sale the server does not hold: money, left out of every figure, and said
   unplaced: number;
   // a shop's deposits (0113): money too, but not a sale until the goods are collected
-  deposits: { taken: number; back: number };
+  // list: each deposit that took or gave back money in the days, with what it was
+  deposits: { taken: number; back: number; list: DepositRef[] };
   facets: { devices: string[]; users: string[]; items: string[] };
 };
 
@@ -95,7 +98,7 @@ export async function journalData(c: PoolClient, tenantId: string, from: string,
   const invEarlier = invEarlierIds.length ? ((await c.query(`${INVOICES} and i.id = any($2::uuid[])`, [tenantId, invEarlierIds])).rows as InvRow[]) : [];
   const invDoc = (r: InvRow, inPeriod: boolean): Doc => ({
     id: r.id, number: r.number, type: "sale", total: Number(r.total), tax: Number(r.tax_total), day: r.day, minute: r.minute,
-    device: null, employee: r.employee, customer: r.customer_id, method: "Invoices", inPeriod,
+    device: null, employee: r.employee, customer: r.customer_id, method: "Invoices", inPeriod, kind: "invoice",
   });
   docs.push(...invOwn.map((r) => invDoc(r, true)), ...invEarlier.map((r) => invDoc(r, false)));
   const held = new Set(docs.map((d) => d.id));
@@ -141,7 +144,7 @@ export async function journalData(c: PoolClient, tenantId: string, from: string,
   const rows = allIds.length
     ? ((
         await c.query(
-          `select rl.receipt_id as doc, rl.name_snapshot as name, cat.name as category, rl.qty, x.net,
+          `select rl.receipt_id as doc, rl.name_snapshot as name, cat.name as category, rl.qty, x.net, (b.base - x.net) as discount,
                   coalesce((select json_agg(json_build_object('name', t.name_snapshot, 'rate', t.rate_bp, 'type', t.type) order by t.name_snapshot)
                               from receipt_line_taxes t where t.tenant_id = rl.tenant_id and t.receipt_line_id = rl.id), '[]'::json) as taxes
              from receipt_lines rl
@@ -156,7 +159,7 @@ export async function journalData(c: PoolClient, tenantId: string, from: string,
             order by rl.receipt_id, rl.id`,
           [tenantId, allIds],
         )
-      ).rows as { doc: string; name: string; category: string | null; qty: number; net: string; taxes: { name: string; rate: number; type: string }[] }[])
+      ).rows as { doc: string; name: string; category: string | null; qty: number; net: string; discount: string; taxes: { name: string; rate: number; type: string }[] }[])
     : [];
   // an invoice's lines, with their share of its discount, the same way
   const invIds = [...invOwn, ...invEarlier].map((r) => r.id);
@@ -164,7 +167,7 @@ export async function journalData(c: PoolClient, tenantId: string, from: string,
     rows.push(
       ...((
         await c.query(
-          `select l.invoice_id as doc, l.name, cat.name as category, l.qty, x.net,
+          `select l.invoice_id as doc, l.name, cat.name as category, l.qty, x.net, (b.base - x.net) as discount,
                   coalesce((select json_agg(json_build_object('name', t->>'name', 'rate', (t->>'rate_bp')::int, 'type', t->>'type') order by t->>'name')
                               from jsonb_array_elements(l.taxes) t), '[]'::json) as taxes
              from invoice_lines l
@@ -188,7 +191,10 @@ export async function journalData(c: PoolClient, tenantId: string, from: string,
       else inside += Math.round((net * t.rate) / (10000 + t.rate));
     }
     const rate = r.taxes.length ? r.taxes.map((t) => `${t.name} ${t.rate / 100}%`).join(" + ") : "No tax";
-    return { doc: r.doc, name: r.name, category: r.category, qty: Number(r.qty), excl: net - inside, tax: added + inside, rate };
+    // the same tax as the Taxes card's Label and Rate
+    const rateName = r.taxes.length ? r.taxes.map((t) => t.name).join(" + ") : "No tax";
+    const ratePct = r.taxes.length ? r.taxes.map((t) => `${t.rate / 100}%`).join(" + ") : "";
+    return { doc: r.doc, name: r.name, category: r.category, qty: Number(r.qty), excl: net - inside, tax: added + inside, rate, discount: Math.max(0, Number(r.discount)), rateName, ratePct };
   });
 
   const customerIds = [...new Set(docs.map((d) => d.customer).filter((x): x is string => !!x))];
@@ -207,6 +213,23 @@ export async function journalData(c: PoolClient, tenantId: string, from: string,
         )
       ).rows[0] as { taken: string; back: string })
     : { taken: "0", back: "0" };
+  const depList = shop
+    ? ((
+        await c.query(
+          `select d.id, d.number, cu.name as customer, d.status,
+                  coalesce(sum(q.amount) filter (where q.kind = 'in'), 0) as taken, coalesce(-sum(q.amount) filter (where q.kind = 'back'), 0) as back
+             from deposit_payments q join deposits d on d.tenant_id = q.tenant_id and d.id = q.deposit_id
+             join stores st on st.tenant_id = d.tenant_id and st.id = d.store_id
+             left join customers cu on cu.tenant_id = d.tenant_id and cu.id = d.customer_id
+            where q.tenant_id = $1 and (q.device_time at time zone st.timezone)::date between $2::date and $3::date
+              and ($4::uuid is null or d.store_id = $4::uuid)
+            group by d.id, d.number, cu.name, d.status
+            order by d.number
+            limit 200`,
+          [tenantId, from, to, store],
+        )
+      ).rows as { id: string; number: string; customer: string | null; status: string; taken: string; back: string }[]).map((r) => ({ ...r, taken: Number(r.taken), back: Number(r.back) }))
+    : [];
   // the choices of the filters: from the period's own sales, whatever is picked
   const sorted = (s: Iterable<string>) => [...new Set(s)].sort((a, b) => a.localeCompare(b));
   const facets = {
@@ -214,5 +237,5 @@ export async function journalData(c: PoolClient, tenantId: string, from: string,
     users: sorted([...own.map((r) => r.employee ?? "Not recorded"), ...invOwn.map((r) => r.employee ?? "Not recorded")]),
     items: sorted(out.filter((l) => inPeriod.has(l.doc) || invIn.has(l.doc)).map((l) => l.name)),
   };
-  return { from, to, docs, lines: out, money, without, customers, unplaced, deposits: { taken: Number(dep.taken), back: Number(dep.back) }, facets };
+  return { from, to, docs, lines: out, money, without, customers, unplaced, deposits: { taken: Number(dep.taken), back: Number(dep.back), list: depList }, facets };
 }
