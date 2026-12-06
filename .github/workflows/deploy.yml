@@ -46,6 +46,10 @@ on:
   # from release-apk.yml, which hands on the repository's secrets
   workflow_call:
     inputs:
+      till_checks:
+        description: Check the till (Android) as well, for a release that puts a new till on tablets
+        type: boolean
+        default: false
       database:
         description: Apply the migrations production does not have yet
         type: boolean
@@ -93,9 +97,15 @@ env:
   NEON_PROJECT_ID: snowy-fire-89764432
 
 jobs:
-  # the same checks as on every push, on exactly what is about to go live
+  # the same checks as on every push, on exactly what is about to go live.
+  # The till's (Android, four minutes) only when a till goes out with it:
+  # release-apk.yml asks for them, and its APK is published only once they
+  # have passed. A live- tag or a run by hand puts no till on a tablet, and
+  # leaves them out.
   checks:
     uses: ./.github/workflows/ci.yml
+    with:
+      till: ${{ inputs.till_checks == true }}
 
   database:
     name: 1 · database migrations

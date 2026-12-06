@@ -23,10 +23,13 @@ name: release the till (APK)
 #   git tag v0.5.2 && git push github v0.5.2
 #
 # That one tag releases everything, in the order that is safe. Production is
-# put up to date first (deploy.yml: the database's migrations, the till API,
-# the back office, the site), and the APK is built and published only when
-# all of that has passed: a release is offered to tablets by itself (till.json,
-# below), so the server has to be ready before there is anything to offer.
+# put up to date first (deploy.yml: the checks, the till's included, then the
+# database's migrations, the till API, the back office, the site), and the APK
+# is published only when all of that has passed: a release is offered to
+# tablets by itself (till.json, below), so the server has to be ready before
+# there is anything to offer. The APK is BUILT meanwhile, beside production,
+# and kept for a day as an artifact of the run: building it is ten minutes,
+# and waiting for production first made a release take eighteen.
 # A change with no new till in it is released by a "live-" tag (deploy.yml).
 #
 # What it needs. It publishes nothing unless all of it is there: a build with
@@ -63,7 +66,7 @@ jobs:
   # Before anything goes live: is this a version that can be released at all?
   # A tag that does not say the version, a version already out, or a signing
   # key that is not there would stop the APK after production had moved on.
-  # (The apk job asks the same again: by then a while has passed.)
+  # (publish asks whether it is new again: by then a while has passed.)
   preflight:
     name: can this version be released
     runs-on: ubuntu-latest
@@ -130,6 +133,7 @@ jobs:
     needs: preflight
     uses: ./.github/workflows/deploy.yml
     with:
+      till_checks: true
       database: true
       api: true
       backoffice: true
@@ -138,16 +142,25 @@ jobs:
     permissions:
       contents: read
 
-  apk:
-    name: build, sign and publish
-    needs: production
+  # Built beside production, not after it: nothing here reaches a tablet. The
+  # till's unit tests are in production's checks (deploy.yml asks ci.yml for
+  # them), on this same commit, and publish waits for them.
+  build:
+    name: build and sign the APK
+    needs: preflight
     runs-on: ubuntu-latest
     timeout-minutes: 40
-    env:
-      GH_TOKEN: ${{ github.token }}
+    permissions:
+      contents: read
+    outputs:
+      name: ${{ steps.version.outputs.name }}
+      code: ${{ steps.version.outputs.code }}
+      tag: ${{ steps.version.outputs.tag }}
+      fingerprint: ${{ steps.signed.outputs.fingerprint }}
     steps:
       - uses: actions/checkout@v4
 
+      # preflight has said the tag names this version and that it is new
       - name: which version this is
         id: version
         run: |
@@ -158,40 +171,6 @@ jobs:
           echo "code=$code" >> "$GITHUB_OUTPUT"
           echo "tag=v$name" >> "$GITHUB_OUTPUT"
           echo "This is EasyPay till $name (build $code)."
-
-      - name: the tag says the same version
-        if: github.ref_type == 'tag'
-        run: |
-          if [ "${{ github.ref_name }}" != "${{ steps.version.outputs.tag }}" ]; then
-            echo "::error::The tag is ${{ github.ref_name }} but android/app/build.gradle.kts says ${{ steps.version.outputs.name }}. Raise versionName and versionCode, commit, and tag that commit ${{ steps.version.outputs.tag }}."
-            exit 1
-          fi
-
-      - name: this version was not released before
-        run: |
-          exists=$(gh release view "${{ steps.version.outputs.tag }}" --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName 2>/dev/null || true)
-          if [ -n "$exists" ]; then
-            echo "::error::${{ steps.version.outputs.tag }} is already released. A release is never replaced (tablets may have it): raise versionCode and versionName for a new one."
-            exit 1
-          fi
-
-      - name: everything it needs is there
-        env:
-          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
-          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-          FUNCTION_URL: ${{ vars.TILL_FUNCTION_URL }}
-          AUTH_URL: ${{ vars.TILL_AUTH_URL }}
-        run: |
-          missing=""
-          [ -n "$KEYSTORE_B64" ] || missing="$missing secret:ANDROID_KEYSTORE_B64"
-          [ -n "$KEYSTORE_PASSWORD" ] || missing="$missing secret:ANDROID_KEYSTORE_PASSWORD"
-          [ -n "$KEY_ALIAS" ] || missing="$missing secret:ANDROID_KEY_ALIAS"
-          [ -n "$KEY_PASSWORD" ] || missing="$missing secret:ANDROID_KEY_PASSWORD"
-          case "$FUNCTION_URL" in https://*) ;; *) missing="$missing variable:TILL_FUNCTION_URL(https)";; esac
-          case "$AUTH_URL" in https://*) ;; *) missing="$missing variable:TILL_AUTH_URL(https)";; esac
-          if [ -n "$missing" ]; then echo "::error::Not set in this repository:$missing. Nothing was built or published."; exit 1; fi
 
       - uses: actions/setup-java@v4
         with:
@@ -223,17 +202,16 @@ jobs:
             printf 'keyPassword=%s\n' "$KEY_PASSWORD"
           } > android/local.properties
 
-      # The tests and the release are two runs, not one: in one run Gradle
-      # compiled the debug and release Kotlin side by side and ran out of
-      # memory at 2 GB (v0.9.21, "Not enough memory to run compilation").
-      # This machine has room for 4 GB; gradle.properties keeps 2 GB for the
-      # PCs the till is built on.
+      # The release alone: the unit tests run in production's checks (the debug
+      # build), so the debug and release Kotlin are never compiled side by side
+      # here, which ran out of memory at 2 GB in one run (v0.9.21). This
+      # machine has room for 4 GB; gradle.properties keeps 2 GB for the PCs the
+      # till is built on.
       - name: build the release
         working-directory: android
         run: |
           chmod +x gradlew
-          ./gradlew --no-daemon "-Dorg.gradle.jvmargs=-Xmx4g -Dfile.encoding=UTF-8" :app:testDebugUnitTest
-          ./gradlew --no-daemon "-Dorg.gradle.jvmargs=-Xmx4g -Dfile.encoding=UTF-8" :app:assembleRelease
+          ./gradlew --no-daemon --build-cache "-Dorg.gradle.jvmargs=-Xmx4g -Dfile.encoding=UTF-8" :app:assembleRelease
 
       - name: it is signed, and by which key
         id: signed
@@ -249,6 +227,53 @@ jobs:
           cp "$apk" out/easypay.apk
           (cd out && sha256sum easypay-${{ steps.version.outputs.name }}.apk | tee sha256.txt)
 
+      - name: the key and the settings are gone from the runner
+        if: always()
+        run: rm -f "$RUNNER_TEMP/easypay.jks" android/local.properties
+
+      # For publish, a few minutes from now. It holds the signed APK only (no
+      # key), the same file the release makes public; a day is plenty.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: till-apk
+          path: out/
+          retention-days: 1
+          if-no-files-found: error
+
+  # Only once production has passed (its checks, the till's unit tests among
+  # them, and all four steps) AND the APK is built and signed. A failed
+  # production leaves the APK unpublished: no tablet is offered it.
+  publish:
+    name: publish the APK
+    needs: [production, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write # to publish the release
+    env:
+      GH_TOKEN: ${{ github.token }}
+      NAME: ${{ needs.build.outputs.name }}
+      CODE: ${{ needs.build.outputs.code }}
+      TAG: ${{ needs.build.outputs.tag }}
+    steps:
+      # for till-release.ts, which says what the till API accepts as till.json
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: till-apk
+          path: out
+
+      # asked again: production took a few minutes
+      - name: this version was not released before
+        run: |
+          if [ -z "$NAME" ] || [ -z "$CODE" ] || [ "$TAG" != "v$NAME" ]; then echo "::error::The build did not say which version it made."; exit 1; fi
+          if [ ! -f "out/easypay-$NAME.apk" ] || [ ! -f out/easypay.apk ]; then echo "::error::The built APK is not in the artifact."; ls -la out || true; exit 1; fi
+          exists=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName 2>/dev/null || true)
+          if [ -n "$exists" ]; then
+            echo "::error::$TAG is already released. A release is never replaced (tablets may have it): raise versionCode and versionName for a new one."
+            exit 1
+          fi
+
       # what the till API reads to name this build to tablets (till-release.ts
       # says what it accepts: a whole versionCode, an APK of this repository's releases)
       - uses: actions/setup-node@v4
@@ -256,9 +281,8 @@ jobs:
           node-version: 24
       - name: till.json, which build this is
         run: |
-          name="${{ steps.version.outputs.name }}"; tag="${{ steps.version.outputs.tag }}"
           printf '{"version":%s,"name":"%s","url":"https://github.com/%s/releases/download/%s/easypay-%s.apk"}\n' \
-            "${{ steps.version.outputs.code }}" "$name" "$GITHUB_REPOSITORY" "$tag" "$name" | tee out/till.json
+            "$CODE" "$NAME" "$GITHUB_REPOSITORY" "$TAG" "$NAME" | tee out/till.json
           node -e '
             const { published, releasesOf } = require("./till-release.ts");
             const file = "https://github.com/" + process.env.GITHUB_REPOSITORY + "/releases/latest/download/till.json";
@@ -267,37 +291,34 @@ jobs:
             console.log("The till API will name build " + till.version + " (" + till.name + ").");
           '
 
-      - name: the key and the settings are gone from the runner
-        if: always()
-        run: rm -f "$RUNNER_TEMP/easypay.jks" android/local.properties
-
       - name: publish
+        env:
+          FINGERPRINT: ${{ needs.build.outputs.fingerprint }}
         run: |
-          name="${{ steps.version.outputs.name }}"; tag="${{ steps.version.outputs.tag }}"
-          url="https://github.com/$GITHUB_REPOSITORY/releases/download/$tag/easypay-$name.apk"
+          url="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/easypay-$NAME.apk"
           {
-            echo "The EasyPay till for Android tablets, version $name (build ${{ steps.version.outputs.code }})."
+            echo "The EasyPay till for Android tablets, version $NAME (build $CODE)."
             echo
             echo "**Install or update:** open this on the tablet and allow the install:"
             echo "https://github.com/$GITHUB_REPOSITORY/releases/latest/download/easypay.apk"
             echo
             echo "A till that is already installed offers the update by itself, within about ten minutes: the till API reads which build is newest from this release."
             echo
-            echo "Signing key fingerprint (SHA-256): \`${{ steps.signed.outputs.fingerprint }}\`"
+            echo "Signing key fingerprint (SHA-256): \`$FINGERPRINT\`"
           } > notes.md
-          gh release create "$tag" "out/easypay-$name.apk" out/easypay.apk out/sha256.txt out/till.json --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "EasyPay till $name" --notes-file notes.md
+          gh release create "$TAG" "out/easypay-$NAME.apk" out/easypay.apk out/sha256.txt out/till.json --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "EasyPay till $NAME" --notes-file notes.md
           {
-            echo "## EasyPay till $name is published"
+            echo "## EasyPay till $NAME is published"
             echo
             echo "Download: $url"
             echo
             echo "Tills already installed are offered this build by themselves, within about ten minutes: the till API reads till.json from the newest release. Nothing else has to be run."
             echo
-            echo "What the API names can be seen at its /health address, under \`till\`. Should it not name build ${{ steps.version.outputs.code }}, a deploy of the API can be told it (see neon.ts):"
+            echo "What the API names can be seen at its /health address, under \`till\`. Should it not name build $CODE, a deploy of the API can be told it (see neon.ts):"
             echo
             echo "| Setting | Value |"
             echo "| --- | --- |"
-            echo "| \`LATEST_TILL_VERSION\` | \`${{ steps.version.outputs.code }}\` |"
-            echo "| \`LATEST_TILL_NAME\` | \`$name\` |"
+            echo "| \`LATEST_TILL_VERSION\` | \`$CODE\` |"
+            echo "| \`LATEST_TILL_NAME\` | \`$NAME\` |"
             echo "| \`TILL_APK_URL\` | \`$url\` |"
           } >> "$GITHUB_STEP_SUMMARY"

@@ -13,6 +13,11 @@ on:
   pull_request:
   # and from the release workflows, on exactly what they are about to release
   workflow_call:
+    inputs:
+      till:
+        description: Check the till (Android) too. A release with no new till in it leaves it out.
+        type: boolean
+        default: true
 
 concurrency:
   # a newer push replaces the run of an older one; a release's run is its own
@@ -97,6 +102,10 @@ jobs:
 
   till:
     name: till (Android)
+    # on a push or a pull request there are no inputs, and the till is checked
+    # (toJSON: in an expression null == false, so "!= false" would skip it);
+    # deploy.yml leaves it out for a live- tag, which puts no till on a tablet
+    if: ${{ toJSON(inputs.till) != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -109,8 +118,11 @@ jobs:
       # With no android/local.properties the build has no server addresses
       # and no signing key: enough to compile and to run the unit tests, and
       # nothing that could be installed on a tablet by mistake.
+      # --build-cache: a push to the default branch keeps what it compiled
+      # (setup-gradle saves it from that branch only), and the next run, a
+      # release's included, takes what has not changed from there.
       - name: unit tests and a debug build
         working-directory: android
         run: |
           chmod +x gradlew
-          ./gradlew --no-daemon :app:testDebugUnitTest :app:assembleDebug
+          ./gradlew --no-daemon --build-cache :app:testDebugUnitTest :app:assembleDebug
