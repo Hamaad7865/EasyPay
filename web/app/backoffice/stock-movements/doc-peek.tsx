@@ -20,11 +20,11 @@ type Paper = { title: string; paper: { lines: Styled[]; logo: string | null; log
 const held = new Map<string, Paper | null>();
 const loading = new Map<string, Promise<Paper | null>>();
 
-function load(kind: string, id: string): Promise<Paper | null> {
+function load(kind: string, id: string, src: string): Promise<Paper | null> {
   const key = kind + ":" + id;
   const was = loading.get(key);
   if (was) return was;
-  const p = fetch(`/backoffice/stock-movements/peek?kind=${kind}&id=${id}`, { credentials: "same-origin" })
+  const p = fetch(`${src}?kind=${kind}&id=${id}`, { credentials: "same-origin" })
     .then(async (r) => (r.ok ? ((await r.json()) as Paper) : null))
     .catch(() => null)
     .then((v) => {
@@ -36,12 +36,31 @@ function load(kind: string, id: string): Promise<Paper | null> {
   return p;
 }
 
+// Loads the papers of a list of documents quietly, a few at a time, top of the page first, so a peek opens at once.
+export function PaperPrefetch({ docs, src }: { docs: { kind: string; id: string }[]; src: string }) {
+  const key = docs.map((d) => d.kind + ":" + d.id).join(",");
+  useEffect(() => {
+    let stop = false;
+    const list = key ? key.split(",").slice(0, 60) : [];
+    (async () => {
+      for (let i = 0; i < list.length && !stop; i += 3) {
+        await Promise.all(list.slice(i, i + 3).map((k) => (held.has(k) ? null : load(k.slice(0, k.indexOf(":")), k.slice(k.indexOf(":") + 1), src))));
+      }
+    })();
+    return () => {
+      stop = true;
+    };
+  }, [key, src]);
+  return null;
+}
+
 // Only one peek on screen; handing over to the next is immediate.
 let active: { owner: symbol; dismiss: () => void } | null = null;
 let lastClosed = 0;
 const reduced = () => typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-export function DocPeek({ kind, id, href, label, children }: { kind: string; id: string; href: string | null; label: string; children: ReactNode }) {
+// `src` is the route that answers with the paper: the Movements page's own, or the sales journal's.
+export function DocPeek({ kind, id, href, label, children, src = "/backoffice/stock-movements/peek", className, scroll }: { kind: string; id: string; href: string | null; label: string; children: ReactNode; src?: string; className?: string; scroll?: boolean }) {
   const [me] = useState(() => Symbol("peek"));
   const anchor = useRef<HTMLAnchorElement & HTMLSpanElement>(null);
   const box = useRef<HTMLDivElement>(null);
@@ -67,9 +86,9 @@ export function DocPeek({ kind, id, href, label, children }: { kind: string; id:
     if (active && active.owner !== me) active.dismiss();
     active = { owner: me, dismiss };
     setData(held.get(key));
-    void load(kind, id).then((v) => setData(v));
+    void load(kind, id, src).then((v) => setData(v));
     setOpen(true);
-  }, [dismiss, id, key, kind, me]);
+  }, [dismiss, id, key, kind, me, src]);
 
   // beside the link, on the side with room, and kept on the screen; again when the paper arrives and changes the height
   useLayoutEffect(() => {
@@ -109,7 +128,7 @@ export function DocPeek({ kind, id, href, label, children }: { kind: string; id:
 
   const enter = () => {
     // fetched as the pointer arrives, so the paper is there by the time it opens
-    if (!held.has(key)) void load(kind, id);
+    if (!held.has(key)) void load(kind, id, src);
     clearTimeout(timers.current.close);
     clearTimeout(timers.current.open);
     // straight after another peek closed (running down a column), no wait
@@ -124,7 +143,7 @@ export function DocPeek({ kind, id, href, label, children }: { kind: string; id:
 
   const props = {
     ref: anchor,
-    className: "peek-link",
+    className: className ?? "peek-link",
     onMouseEnter: enter,
     onMouseLeave: leave,
     onFocus: enter,
@@ -156,7 +175,7 @@ export function DocPeek({ kind, id, href, label, children }: { kind: string; id:
   return (
     <>
       {href ? (
-        <Link href={href} {...props}>
+        <Link href={href} scroll={scroll} {...props}>
           {children}
         </Link>
       ) : (

@@ -1,11 +1,9 @@
 import { requirePerm } from "@/lib/tenant";
 import { readTenant } from "@/lib/db";
 import { UUID } from "@/lib/action";
-import { reportStart } from "@/lib/report";
-import { invoiceSlip, movedSlip } from "@/lib/slips";
+import { movedSlip } from "@/lib/slips";
 import type { Styled } from "@/lib/papers";
-import { loadInvoice } from "../../invoices/data";
-import { openReceipt } from "../../receipts/data";
+import { plain, salePaper, type Paper } from "../../receipts/paper";
 
 // The paper behind a Document link on the Movements page, for the peek that pops out beside it (after Carfection's
 // ReceiptPeek): a till receipt as the receipt designer prints it, an invoice, a transfer, a delivery or a count as a
@@ -14,8 +12,6 @@ import { openReceipt } from "../../receipts/data";
 
 export const dynamic = "force-dynamic";
 
-type Paper = { title: string; paper: { lines: Styled[]; logo: string | null; logoAt: number | null; logoAlign: "left" | "center" | "right" } };
-const plain = (title: string, lines: Styled[]): Paper => ({ title, paper: { lines, logo: null, logoAt: null, logoAlign: "center" } });
 const KINDS = ["receipt", "invoice", "transfer", "delivery", "count"];
 const DAY = `(select timezone from stores where tenant_id = $1 and id = first_store($1))`;
 
@@ -47,30 +43,7 @@ export async function GET(req: Request) {
         )
       ).rows as { name: string; qty: number }[];
 
-    if (kind === "receipt" || kind === "invoice") {
-      const { l, ok, s } = await reportStart(c, t, ctx.employeeId);
-      const may = (
-        await c.query(`select has_perm($1, 'payment.correct') as correct, has_perm($1, 'sale.refund') as sign, has_perm($1, 'invoices.manage') as inv`, [ctx.employeeId])
-      ).rows[0] as { correct: boolean; sign: boolean; inv: boolean };
-      if (kind === "receipt") {
-        if (!ok && !may.correct && !may.sign) return "refused";
-        const o = await openReceipt(c, t, id, s, l.stores, true);
-        return o ? { title: o.number, paper: o.paper } : null;
-      }
-      if (!ok && !may.inv) return "refused";
-      const v = await loadInvoice(c, t, id);
-      if (!v || !v.number) return null;
-      return plain(
-        v.number,
-        invoiceSlip(
-          {
-            number: v.number, status: v.status, issued_on: v.issued_on, buyer: v.buyer_name, due: v.due,
-            lines: v.lines, subtotal: v.subtotal, discount_total: v.discount_total, tax_total: v.tax_total, total: v.total, paid: v.paid,
-          },
-          s.decimals,
-        ),
-      );
-    }
+    if (kind === "receipt" || kind === "invoice") return salePaper(c, t, ctx.employeeId, kind, id, true);
 
     if (kind === "transfer") {
       const r = (
