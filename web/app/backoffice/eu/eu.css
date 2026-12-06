@@ -529,3 +529,53 @@
 .eu-heat-tip b { display: block; font-size: 12.5px; }
 
 @media print { .eu-tour, .eu-pop-card, .eu-range-card, .eu-sel { display: none !important; } .bo .note { padding-left: 16px; } .bo .note::before { display: none; } }
+
+/* ---- the data table (after EasyUI's Data Table): the till's inflows and outflows ---- */
+.eu-dt { position: relative; }
+.eu-dt .card-head p:empty { display: none; }
+.eu-dt-of { font-weight: 500; opacity: 0.75; }
+.eu-dt-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 10px 14px; border-bottom: 1px solid var(--line); }
+.bo-main .eu-dt-find { display: flex; align-items: center; gap: 8px; flex: 0 1 260px; min-width: 180px; padding: 0 10px; height: 34px; border: 1px solid var(--line-strong, var(--line)); border-radius: 10px; background: var(--surface-2); color: var(--ink3); }
+.bo-main .eu-dt-find:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--ring); }
+.bo-main .eu-dt-find svg { width: 15px; height: 15px; flex: none; }
+.bo-main .eu-dt-find input[type="search"] { flex: 1; min-width: 0; margin: 0 !important; padding: 0 !important; border: 0 !important; outline: 0 !important; box-shadow: none !important; background: transparent !important; height: 100%; font-size: 13px; color: var(--ink); }
+.eu-dt-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.bo-main .eu-dt-chips button { display: inline-flex; align-items: center; gap: 6px; height: 28px; box-shadow: none; padding: 0 11px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); color: var(--ink2); font-size: 12.5px; font-weight: 600; cursor: pointer; transition: background 0.12s, border-color 0.12s, color 0.12s; }
+.bo-main .eu-dt-chips button span { color: var(--ink3); font-weight: 500; font-variant-numeric: tabular-nums; }
+.bo-main .eu-dt-chips button:hover { border-color: var(--line-strong, var(--line)); background: var(--surface-2); }
+.bo-main .eu-dt-chips button.on { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+.bo-main .eu-dt-chips button.on span { color: inherit; }
+.eu-dt-scroll { max-height: 520px; overflow: auto; }
+.bo-main .eu-dt-table { margin: 0; border: 0; border-radius: 0; box-shadow: none; overflow: visible; font-size: 13px; }
+.bo-main .eu-dt-table th { position: sticky; top: 0; z-index: 2; padding: 6px 12px; background: var(--surface-3); }
+.bo-main .eu-dt-table td { padding: 6px 12px; }
+.bo-main .eu-dt-table td.nw { white-space: nowrap; }
+.bo-main .eu-dt-table tr.on > td { background: var(--accent-soft); }
+.eu-dt-tick { width: 34px; padding-right: 0 !important; }
+.bo-main button.eu-dt-sort { display: inline-flex; align-items: center; gap: 4px; height: auto; padding: 3px 0; border: 0; background: none; color: inherit; font: inherit; font-size: 12.5px; font-weight: 500; line-height: 1.2; cursor: pointer; white-space: nowrap; box-shadow: none; }
+.bo-main button.eu-dt-sort:hover { background: none; border: 0; }
+.bo-main th.num button.eu-dt-sort { flex-direction: row-reverse; }
+.bo-main button.eu-dt-sort svg { width: 13px; height: 13px; opacity: 0.45; }
+.bo-main button.eu-dt-sort:hover { color: var(--ink); }
+.bo-main button.eu-dt-sort.on { color: var(--ink); }
+.bo-main button.eu-dt-sort.on svg { opacity: 1; color: var(--accent); }
+.eu-dt-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 14px; border-top: 1px solid var(--line); background: var(--surface-2); font-size: 12.5px; }
+.eu-dt-pages { display: inline-flex; align-items: center; gap: 8px; }
+.bo-main .eu-dt-pages label { display: inline-flex; align-items: center; gap: 6px; color: var(--ink3); }
+.bo-main .eu-dt-pages select { width: auto; min-width: 0; margin: 0; padding: 3px 24px 3px 8px; height: 28px; font-size: 12.5px; }
+.eu-dt-pn { color: var(--ink2); font-variant-numeric: tabular-nums; min-width: 78px; text-align: center; }
+.bo-main button.eu-dt-pg { display: grid; place-items: center; width: 28px; height: 28px; padding: 0; box-shadow: none; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--ink2); cursor: pointer; }
+.bo-main button.eu-dt-pg svg { width: 15px; height: 15px; }
+.bo-main button.eu-dt-pg:hover:not(:disabled) { background: var(--surface-3); }
+.bo-main button.eu-dt-pg:disabled { opacity: 0.4; cursor: default; }
+.eu-dt-picked { position: absolute; left: 50%; bottom: 52px; z-index: 3; transform: translateX(-50%); display: flex; align-items: center; gap: 10px; padding: 7px 8px 7px 14px; border-radius: 12px; background: var(--ink); color: var(--surface); font-size: 13px; box-shadow: var(--shadow-lg); white-space: nowrap; }
+.eu-dt-picked .eu-dt-sum { font-weight: 700; font-variant-numeric: tabular-nums; }
+.bo-main .eu-dt-picked button.btn-quiet { color: var(--surface); border-color: rgba(255, 255, 255, 0.25); background: transparent; }
+.bo-main .eu-dt-picked button.btn-quiet svg { width: 13px; height: 13px; }
+@media (max-width: 640px) {
+  .eu-dt-scroll { max-height: none; }
+  .eu-dt-find { flex: 1 1 100%; }
+  .eu-dt-foot { flex-wrap: wrap; }
+  .eu-dt-picked { bottom: 64px; max-width: calc(100% - 24px); }
+}
+@media print { .eu-dt-bar, .eu-dt-foot, .eu-dt-picked, .eu-dt-tick { display: none !important; } .eu-dt-scroll { max-height: none; overflow: visible; } }

@@ -6,6 +6,7 @@ import { Go, Submit } from "../../busy";
 import { Card, Empty } from "../../ui";
 import { Stat } from "../../reports/parts";
 import { CashOutKey } from "../ask";
+import { DataTable, type DtCell, type DtRowIn } from "../../eu/data-table";
 import type { Base } from "./types";
 
 // What a line of the drawer is called, and the colour of its tag.
@@ -40,6 +41,34 @@ export function CashFlow({
     return v && <span className={"badge " + v.tone}>{v.off === 0 ? v.word : `${v.word} ${m(Math.abs(v.off))}`}</span>;
   };
   const { inflows, outflows, inTotal, outTotal } = splitMoves(d.moves);
+  // a movement as a row of the data table: what each cell says, what a search looks in, what a heading sorts by
+  const dtRow = (x: Move, i: number, cells: Record<string, DtCell>): DtRowIn => ({
+    id: `${x.dir}-${i}`,
+    cells,
+    search: Object.values(cells).map((c) => c.text).join(" ").toLowerCase(),
+    sort: { at: Date.parse(x.at) || 0, who: x.who, method: x.method, ref: x.ref ?? x.type, amount: Number(x.amount), type: x.type, comment: x.comment },
+    group: x.method,
+    amount: Number(x.amount),
+  });
+  const inRows = inflows.map((x, i) =>
+    dtRow(x, i, {
+      at: { text: at(x.at) },
+      who: { text: x.who ?? "" },
+      method: { text: x.method },
+      ref: x.ref ? { text: x.ref, href: `/backoffice/receipts?q=${encodeURIComponent(x.ref)}` } : { text: `${x.type}${x.comment ? ` · ${x.comment}` : ""}`, muted: true },
+      amount: { text: m(x.amount), strong: true },
+    }),
+  );
+  const outRows = outflows.map((x, i) =>
+    dtRow(x, i, {
+      at: { text: at(x.at) },
+      who: { text: x.who ?? "" },
+      method: { text: x.method },
+      amount: { text: `-${m(x.amount)}`, strong: true },
+      type: { text: `${x.type}${x.ref ? ` ${x.ref}` : ""}` },
+      comment: { text: x.comment ?? "", muted: true },
+    }),
+  );
   const cut = (list: { total: number }[]) => (list.length > 0 && list[0].total > list.length ? list[0].total : null);
 
   // the drawer line by line, from its float to its closing count
@@ -229,66 +258,29 @@ export function CashFlow({
         </p>
       )}
 
-      <Card title="Inflows" action={<span className="badge green">{m(inTotal)}</span>} flush>
-        {inflows.length === 0 ? (
-          <div className="card-body"><p className="muted" style={{ margin: 0 }}>Nothing came in over this period.</p></div>
-        ) : (
-          <table>
-            <thead>
-              <tr>
-                <th>Date</th>
-                <th>By</th>
-                <th>Method</th>
-                <th>Receipt</th>
-                <th className="num">Amount</th>
-              </tr>
-            </thead>
-            <tbody>
-              {inflows.map((x, i) => (
-                <tr key={i}>
-                  <td style={{ whiteSpace: "nowrap" }}>{at(x.at)}</td>
-                  <td>{x.who ?? ""}</td>
-                  <td>{x.method}</td>
-                  <td>{x.ref ?? <span className="muted">{x.type}{x.comment ? ` · ${x.comment}` : ""}</span>}</td>
-                  <td className="num strong">{m(x.amount)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
-      </Card>
+      <DataTable
+        title="Inflows" tone="green" noun="inflow" groupWord="Method" decimals={d.s.decimals} empty="Nothing came in over this period." rows={inRows}
+        cols={[
+          { id: "at", label: "Date", first: "desc", nowrap: true },
+          { id: "who", label: "By" },
+          { id: "method", label: "Method" },
+          { id: "ref", label: "Receipt" },
+          { id: "amount", label: "Amount", num: true, first: "desc" },
+        ]}
+      />
       {cut(inflows) !== null && <div className="note">Showing the latest {inflows.length.toLocaleString("en-US")} of {cut(inflows)!.toLocaleString("en-US")} inflows, and the total above is for those. Pick a shorter period to see them all.</div>}
 
-      <Card title="Outflows" action={<span className="badge red">{m(outTotal)}</span>} flush>
-        {outflows.length === 0 ? (
-          <div className="card-body"><p className="muted" style={{ margin: 0 }}>Nothing went out over this period.</p></div>
-        ) : (
-          <table>
-            <thead>
-              <tr>
-                <th>Date</th>
-                <th>By</th>
-                <th>Method</th>
-                <th className="num">Amount</th>
-                <th>Type</th>
-                <th>Comment</th>
-              </tr>
-            </thead>
-            <tbody>
-              {outflows.map((x, i) => (
-                <tr key={i}>
-                  <td style={{ whiteSpace: "nowrap" }}>{at(x.at)}</td>
-                  <td>{x.who ?? ""}</td>
-                  <td>{x.method}</td>
-                  <td className="num strong">-{m(x.amount)}</td>
-                  <td>{x.type}{x.ref ? ` ${x.ref}` : ""}</td>
-                  <td>{x.comment ?? ""}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
-      </Card>
+      <DataTable
+        title="Outflows" tone="red" noun="outflow" groupWord="Method" decimals={d.s.decimals} empty="Nothing went out over this period." rows={outRows}
+        cols={[
+          { id: "at", label: "Date", first: "desc", nowrap: true },
+          { id: "who", label: "By" },
+          { id: "method", label: "Method" },
+          { id: "amount", label: "Amount", num: true, first: "desc" },
+          { id: "type", label: "Type" },
+          { id: "comment", label: "Comment" },
+        ]}
+      />
       {cut(outflows) !== null && <div className="note">Showing the latest {outflows.length.toLocaleString("en-US")} of {cut(outflows)!.toLocaleString("en-US")} outflows, and the total above is for those. Pick a shorter period to see them all.</div>}
       {d.asks.length > 0 && (
         <Card title="Asked from the back office" lede="What this till was asked to do from here, and how each ended. The till carries a request out the next time it syncs." flush>
