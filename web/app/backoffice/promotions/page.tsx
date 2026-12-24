@@ -73,7 +73,7 @@ export default async function PromotionsPage({ searchParams }: { searchParams: S
   const ctx = await tenantContext();
   if (ctx.mode !== "retail") notFound();
   const q = (typeof sp.q === "string" ? sp.q : "").trim().slice(0, 80);
-  const d = await readTenant(ctx.tenantId, async (c) => {
+  const d = await readTenant(ctx, async (c) => {
     const s = await loadSettings(c, ctx.tenantId);
     // the products found to promote: by name, category, SKU or barcode (a line's too), each with its lines and stock
     const hits = q

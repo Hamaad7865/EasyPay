@@ -72,7 +72,7 @@ type Row = { id: string; name: string; type: string; value: string; requires_app
 export default async function DiscountsPage({ searchParams }: { searchParams: Search }) {
   const sp = await searchParams;
   const ctx = await tenantContext();
-  const d = await readTenant(ctx.tenantId, async (c) => ({
+  const d = await readTenant(ctx, async (c) => ({
     s: await loadSettings(c, ctx.tenantId),
     rows: (
       await c.query(

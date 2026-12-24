@@ -59,7 +59,7 @@ type Result<T> = ({ ok: true } & T) | { ok: false; error: string; code: string }
 async function attempt<T>(fn: (c: import("pg").PoolClient, ctx: Awaited<ReturnType<typeof requirePerm>>) => Promise<T>, perm = PERM): Promise<Result<T>> {
   try {
     const ctx = await requirePerm(perm);
-    const out = await withTenant(ctx.tenantId, (c) => fn(c, ctx));
+    const out = await withTenant(ctx, (c) => fn(c, ctx));
     return { ok: true, ...out };
   } catch (e) {
     unstable_rethrow(e);
@@ -74,7 +74,7 @@ export async function newInvoice(f: FormData) {
   let to = PATH;
   try {
     const ctx = await requirePerm(PERM);
-    const made = await withTenant(ctx.tenantId, async (c) => {
+    const made = await withTenant(ctx, async (c) => {
       const store = await formBranch(c, ctx.tenantId, f.get("store"));
       if (!store) throw new Refused("Pick the branch the invoice is from.");
       const customer = String(f.get("customer") ?? "");

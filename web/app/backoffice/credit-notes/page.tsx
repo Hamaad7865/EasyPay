@@ -3,7 +3,7 @@ import { notFound } from "next/navigation";
 import { Ticket } from "lucide-react";
 import { tenantContext } from "@/lib/tenant";
 import { onMra } from "@/lib/mra";
-import { readTenant } from "@/lib/db";
+import { readShared } from "@/lib/db";
 import { act, Refused, text, uuid } from "@/lib/action";
 import { loadSettings, money } from "@/lib/settings";
 import { clock, lists } from "@/lib/report";
@@ -61,7 +61,7 @@ export default async function CreditNotesPage({ searchParams }: { searchParams: 
   if (ctx.mode !== "retail") notFound();
   const show = one(sp.show) === "closed" ? "closed" : "open";
   const q = one(sp.q).trim().slice(0, 60);
-  const d = await readTenant(ctx.tenantId, async (c) => ({
+  const d = await readShared(ctx, async (c) => ({
     l: await lists(c, ctx.tenantId),
     s: await loadSettings(c, ctx.tenantId),
     may: (await c.query(`select has_perm($1, 'settings.device') as ok`, [ctx.employeeId])).rows[0].ok as boolean,

@@ -5,6 +5,7 @@ import Link from "next/link";
 import { ADJUST_REASONS, STATUS_LABEL, type StockStatus } from "@/lib/stock";
 import { Back, Chev, fold, NoMatch, Seg, SortTh, type Start, TableSearch, useTable } from "../table-kit";
 import { Submit } from "../busy";
+import { COLUMNS, PerBranch, someOf } from "./per-branch";
 
 // One line of a shop's stock: a product, or one variant of it. Quantities are
 // thousandths; the `_shown` fields are the same as people read them. Cost and
@@ -48,7 +49,7 @@ const TONE: Record<StockStatus, string> = { negative: "badge red", out: "badge r
 // scanned barcode; tapping a line opens it to take stock out, or put found
 // stock back, with a reason.
 export function OnHandTable({
-  rows, suppliers, start, adjust, mayAdjust, showCost, side = [], store,
+  rows, suppliers, start, adjust, mayAdjust, showCost, side: branches = [], store,
 }: {
   rows: OnHandRow[];
   suppliers: [string, string][];
@@ -78,6 +79,8 @@ export function OnHandTable({
     },
     { reorder: (r) => r.reorder === null },
   );
+  // a few branches stand side by side; more than that would run off the screen, so each line opens onto its branches
+  const side = branches.length <= COLUMNS ? branches : [];
   const cols = (showCost ? 9 : 7) + side.length;
 
   return (
@@ -111,7 +114,7 @@ export function OnHandTable({
               <th />
               <SortTh t={t} k="name" label="Product" />
               <th>Variant</th>
-              <SortTh t={t} k="stock" label={side.length ? "All branches" : "On hand"} num />
+              <SortTh t={t} k="stock" label={branches.length ? "All branches" : "On hand"} num />
               {side.map((b) => <th key={b.id} className="num">{b.name}</th>)}
               {showCost && <th className="num">Avg cost</th>}
               {showCost && <SortTh t={t} k="value" label="Value" num />}
@@ -140,13 +143,14 @@ export function OnHandTable({
                   <td className="num">{r.reorder_shown ?? <span className="muted">Not set</span>}</td>
                   <td className="num">{r.sold30 !== 0 ? r.sold_shown : <span className="muted">None</span>}</td>
                   <td>
-                    <span className={TONE[r.status]}>{STATUS_LABEL[r.status]}{r.lowAt?.length ? ` at ${r.lowAt.join(", ")}` : ""}</span>
+                    <span className={TONE[r.status]}>{STATUS_LABEL[r.status]}{r.lowAt?.length ? ` at ${someOf(r.lowAt)}` : ""}</span>
                   </td>
                 </tr>,
                 on && (
                   <tr key={r.id + "-open"} className="open-body">
                     <td colSpan={cols}>
                       <div className="open-panel">
+                        {branches.length > COLUMNS && <PerBranch branches={branches} at={r.at} lowAt={r.lowAt} />}
                         {mayAdjust && store ? (
                           <form action={adjust} className="bo-toolbar" style={{ margin: 0 }}>
                             <input type="hidden" name="item" value={r.item} />

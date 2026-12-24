@@ -1,8 +1,8 @@
 "use server";
 
 import { unstable_rethrow } from "next/navigation";
-import { requirePerm } from "@/lib/tenant";
-import { withTenant } from "@/lib/db";
+import { requirePerm, type TenantContext } from "@/lib/tenant";
+import { branchRefusal, withTenant } from "@/lib/db";
 import { countProblem } from "@/lib/counts";
 
 // What the counting box asks for, one line at a time, without drawing the
@@ -14,11 +14,11 @@ export type Counted = { ok: true; label: string; counted: number } | { ok: false
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-async function counting(run: (tenantId: string, employeeId: string) => Promise<Counted>): Promise<Counted> {
+async function counting(run: (ctx: TenantContext) => Promise<Counted>): Promise<Counted> {
   try {
     const ctx = await requirePerm("stock.count");
     if (ctx.mode !== "retail") return { ok: false, message: "Counting stock is for shops." };
-    return await run(ctx.tenantId, ctx.employeeId);
+    return await run(ctx);
   } catch (e) {
     unstable_rethrow(e);
     const said = e instanceof Error ? e.message : "";
@@ -28,7 +28,7 @@ async function counting(run: (tenantId: string, employeeId: string) => Promise<C
         ? "Your role cannot run stock counts."
         : said.includes("suspended")
           ? said
-          : (countProblem(said) ?? "That could not be counted. Try again."),
+          : (branchRefusal(e) ?? countProblem(said) ?? "That could not be counted. Try again."),
     };
   }
 }
@@ -38,8 +38,8 @@ async function counting(run: (tenantId: string, employeeId: string) => Promise<C
 export async function countScan(countId: string, code: string): Promise<Counted> {
   const typed = String(code ?? "").trim().slice(0, 80);
   if (!UUID.test(String(countId)) || typed === "") return { ok: false, message: "Scan a barcode, or pick a product." };
-  return counting((tenantId, employeeId) =>
-    withTenant(tenantId, async (c) => {
+  return counting((ctx) =>
+    withTenant(ctx, async (c) => {
       const found = await c.query(
         `select i.id as item, v.id as variant, i.name, v.name as vname
            from items i
@@ -48,12 +48,12 @@ export async function countScan(countId: string, code: string): Promise<Counted>
             and (lower(case when v.id is null then i.barcode else v.barcode end) = lower($2)
               or lower(case when v.id is null then i.sku else v.sku end) = lower($2))
           limit 2`,
-        [tenantId, typed],
+        [ctx.tenantId, typed],
       );
       if (found.rowCount === 0) return { ok: false, message: `No product has the code ${typed}.` };
       if (found.rowCount !== 1) return { ok: false, message: `Two products share the code ${typed}. Pick the product by its name.` };
       const p = found.rows[0] as { item: string; variant: string | null; name: string; vname: string | null };
-      const n = (await c.query(`select count_add($1, $2, $3, $4, 1000, 'add', $5) as n`, [tenantId, countId, p.item, p.variant, employeeId])).rows[0].n as number;
+      const n = (await c.query(`select count_add($1, $2, $3, $4, 1000, 'add', $5) as n`, [ctx.tenantId, countId, p.item, p.variant, ctx.employeeId])).rows[0].n as number;
       return { ok: true, label: p.name + (p.vname ? ", " + p.vname : ""), counted: n };
     }),
   );
@@ -64,9 +64,9 @@ export async function countSet(countId: string, item: string, variant: string | 
   if (!UUID.test(String(countId)) || !UUID.test(String(item)) || (variant !== null && !UUID.test(String(variant))) || !Number.isInteger(units) || units < 0) {
     return { ok: false, message: "Type how many, as a number of zero or more." };
   }
-  return counting((tenantId, employeeId) =>
-    withTenant(tenantId, async (c) => {
-      const n = (await c.query(`select count_add($1, $2, $3, $4, $5, 'set', $6) as n`, [tenantId, countId, item, variant, units, employeeId])).rows[0].n as number;
+  return counting((ctx) =>
+    withTenant(ctx, async (c) => {
+      const n = (await c.query(`select count_add($1, $2, $3, $4, $5, 'set', $6) as n`, [ctx.tenantId, countId, item, variant, units, ctx.employeeId])).rows[0].n as number;
       return { ok: true, label: String(label).slice(0, 160), counted: n };
     }),
   );

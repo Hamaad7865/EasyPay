@@ -32,7 +32,7 @@ export async function importCatalog(rows: ImportRow[], dry: boolean): Promise<{ 
     if (ctx.mode !== "retail") return { ok: false, message: "Importing a catalog is for shops." };
     if (!Array.isArray(rows) || rows.length === 0) return { ok: false, message: "The file has no rows." };
     if (rows.length > 5000) return { ok: false, message: "A file can hold 5,000 rows at most. Split it in two." };
-    const result = await withTenant(ctx.tenantId, async (c) => {
+    const result = await withTenant(ctx, async (c) => {
       // opening stock and reorder levels are a branch's (multi-branch): the one picked at the top, or the only one.
       // Products alone are the whole account's, and need no branch.
       const all = await branches(c, ctx.tenantId);

@@ -64,7 +64,7 @@ export default async function TillPage({ params, searchParams }: { params: Promi
   const tab = tabOf(one(sp.tab));
   const ctx = await tenantContext();
 
-  const d = await readTenant(ctx.tenantId, async (c) => {
+  const d = await readTenant(ctx, async (c) => {
     const b = await basics(c, ctx.tenantId, ctx.employeeId);
     const day = today(b.tz);
     const tills = (await c.query(TILLS, [ctx.tenantId, day])).rows as Till[];

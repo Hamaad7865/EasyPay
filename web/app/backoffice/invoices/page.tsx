@@ -18,7 +18,7 @@ import { SetupPanel } from "./setup";
 export default async function InvoicesPage({ searchParams }: { searchParams: Search }) {
   const sp = await searchParams;
   const ctx = await tenantContext();
-  const d = await readTenant(ctx.tenantId, async (c) => {
+  const d = await readTenant(ctx, async (c) => {
     const all = await branches(c, ctx.tenantId);
     const picked = await pickedOf(all);
     const working = workingBranch(all, picked);

@@ -37,7 +37,7 @@ export default async function InvoicePage({ params, searchParams }: { params: Pr
   const ctx = await tenantContext();
   if (!UUID.test(id)) notFound();
   const shop = ctx.mode === "retail";
-  const d = await readTenant(ctx.tenantId, async (c) => {
+  const d = await readTenant(ctx, async (c) => {
     const may = (
       await c.query(`select has_perm($1, 'invoices.manage') as manage, has_perm($1, 'reports.view') as view, has_perm($1, 'costs.view') as costs`, [ctx.employeeId])
     ).rows[0] as { manage: boolean; view: boolean; costs: boolean };
@@ -49,7 +49,7 @@ export default async function InvoicePage({ params, searchParams }: { params: Pr
     const [settings, taxes, staff, today, series, setup] = await Promise.all([
       loadSettings(c, ctx.tenantId),
       c.query(`select id, name, rate_bp, type from taxes where tenant_id = $1 and deleted_at is null order by name`, [ctx.tenantId]),
-      c.query(`select id, name from employees where tenant_id = $1 and deleted_at is null order by lower(name)`, [ctx.tenantId]),
+      c.query(`select id, name from employees where tenant_id = $1 and deleted_at is null and staff_mine(id) order by lower(name)`, [ctx.tenantId]),
       c.query(`select invoice_today($1, $2)::text as d`, [ctx.tenantId, inv.store_id]),
       loadSeries(c, ctx.tenantId),
       loadSetup(c, ctx.tenantId),

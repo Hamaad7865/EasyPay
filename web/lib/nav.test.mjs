@@ -79,5 +79,27 @@ check("Transfers is under Stock for an account with two or more branches only, a
   }
 });
 
+check("Branches and Restock branches are for an account with several branches, the second a shop's", () => {
+  const has = (mode, many, href) => pagesOf(mode, true, false, many).some((l) => l.href === href);
+  for (const mode of ["restaurant", "retail"]) {
+    assert.equal(has(mode, true, "/backoffice/branches"), true);
+    assert.equal(has(mode, false, "/backoffice/branches"), false);
+  }
+  assert.equal(has("retail", true, "/backoffice/restock"), true);
+  assert.equal(has("restaurant", true, "/backoffice/restock"), false);
+});
+
+check("a login limited to some branches is offered no page that is only about what every branch shares", () => {
+  for (const mode of ["restaurant", "retail"]) {
+    const all = pagesOf(mode, true, false, true).map((l) => l.href);
+    const own = pagesOf(mode, true, false, true, true).map((l) => l.href);
+    for (const h of ["settings", "taxes", "roles", "discounts", "categories", "company", "data", "receipt-design"]) {
+      assert.ok(all.includes("/backoffice/" + h), h);
+      assert.ok(!own.includes("/backoffice/" + h), h);
+    }
+    for (const h of ["stock", "transfers", "staff", "pos", "items", "customers", "reports/sales", "branches"]) assert.ok(own.includes("/backoffice/" + h), h);
+  }
+});
+
 console.log(failures === 0 ? "NAV PASS" : `NAV FAIL (${failures})`);
 process.exit(failures ? 1 : 0);

@@ -32,7 +32,7 @@ const KEPT = [
   'item_price_changes', 'store_item_overrides', 'barcode_counters', 'taxes', 'discounts', 'dining_options', 'payment_types',
   'grid_pages', 'grid_page_items', 'tables', 'floor_elements', 'printers', 'pos_settings', 'customers', 'suppliers',
   'stock_levels', 'purchase_orders', 'purchase_order_lines', 'deliveries', 'delivery_lines',
-  'stock_counts', 'stock_count_lines', 'doc_counters', 'stock_transfers', 'stock_transfer_lines',
+  'stock_counts', 'stock_count_lines', 'doc_counters', 'stock_transfers', 'stock_transfer_lines', 'stock_requests', 'stock_request_lines',
   'promotions', 'crash_reports', 'pictures', 'mra_records',
   'assistant_codes', 'assistant_grants', 'assistant_calls', 'assistant_proposals', 'assistant_log',
   // unlike Clear test activity, the tills stay: their keys, their codes, when they were heard from

@@ -53,7 +53,7 @@ type Row = { id: string; name: string; contact: string | null; phone: string | n
 export default async function SuppliersPage({ searchParams }: { searchParams: Search }) {
   const sp = await searchParams;
   const ctx = await onlyFor("retail");
-  const d = await readTenant(ctx.tenantId, async (c) => ({
+  const d = await readTenant(ctx, async (c) => ({
     rows: (
       await c.query(
         `select s.id, s.name, s.contact, s.phone, s.email, s.address, s.note,

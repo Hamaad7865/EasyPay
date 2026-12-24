@@ -124,7 +124,7 @@ type Row = {
 export default async function CategoriesPage({ searchParams }: { searchParams: Search }) {
   const sp = await searchParams;
   const ctx = await tenantContext();
-  const d = await readTenant(ctx.tenantId, async (c) => ({
+  const d = await readTenant(ctx, async (c) => ({
     rows: (
       await c.query(
         `select c.id, c.name, c.color, c.sort_order, c.is_stock, c.printer_ids, c.mra_nature, c.parent_id, c.follows_parent,

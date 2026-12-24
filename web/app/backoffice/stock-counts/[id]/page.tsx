@@ -78,7 +78,7 @@ export default async function CountPage({ params, searchParams }: { params: Prom
   const sp = await searchParams;
   const ctx = await onlyFor("retail");
   if (!UUID.test(id)) notFound();
-  const d = await readTenant(ctx.tenantId, async (c) => {
+  const d = await readTenant(ctx, async (c) => {
     const [may, head, rows, settings] = await Promise.all([
       c.query(`select has_perm($1, 'stock.view') as view, has_perm($1, 'stock.count') as count, has_perm($1, 'costs.view') as costs`, [ctx.employeeId]),
       c.query(

@@ -33,7 +33,9 @@ import {
   Settings,
   Settings2,
   ShieldCheck,
+  PackageOpen,
   ShoppingBag,
+  Store,
   SlidersHorizontal,
   TabletSmartphone,
   Tags,
@@ -63,7 +65,8 @@ import type { Mode } from "@/lib/mode";
 // group marked `flat` is one page and is drawn as that page's own line; so is
 // a group left with one page for this business and plan.
 // branches: only for an account with two or more branches (multi-branch)
-export type NavLink = { href: string; label: string; icon: LucideIcon; words?: string; only?: Mode; retail?: string; retailIcon?: LucideIcon; premium?: true; mra?: true; branches?: true };
+// company: about what every branch shares, so not there for a login limited to some branches (lib/tenant.ts, isLimited)
+export type NavLink = { href: string; label: string; icon: LucideIcon; words?: string; only?: Mode; retail?: string; retailIcon?: LucideIcon; premium?: true; mra?: true; branches?: true; company?: true };
 export type SectionId = "counter" | "money" | "admin";
 export type NavGroup = { id: string; section: SectionId; title: string; icon: LucideIcon; links: NavLink[]; retail?: string; retailIcon?: LucideIcon; flat?: true };
 export type NavSection = { id: SectionId; title: string; groups: NavGroup[] };
@@ -113,13 +116,13 @@ export const GROUPS: NavGroup[] = [
     icon: UtensilsCrossed,
     retailIcon: ShoppingBag,
     links: [
-      { href: "/backoffice/categories", label: "Categories", icon: Tags, words: "groups colours kitchen bar printer" },
+      { href: "/backoffice/categories", label: "Categories", company: true, icon: Tags, words: "groups colours kitchen bar printer" },
       { href: "/backoffice/items", label: "Items", retail: "Products", icon: UtensilsCrossed, retailIcon: ShoppingBag, words: "products dishes prices barcode" },
-      { href: "/backoffice/items/import", label: "Import products", only: "retail", icon: FileUp, words: "excel xlsx csv spreadsheet upload supplier file bulk add many catalog" },
+      { href: "/backoffice/items/import", label: "Import products", only: "retail", company: true, icon: FileUp, words: "excel xlsx csv spreadsheet upload supplier file bulk add many catalog" },
       { href: "/backoffice/items/labels", label: "Barcode labels", only: "retail", icon: Barcode, words: "print stickers price tags ean scan label roll a4 sheet" },
-      { href: "/backoffice/addons", label: "Add-ons", only: "restaurant", icon: SlidersHorizontal, words: "options modifiers extras" },
-      { href: "/backoffice/discounts", label: "Discounts", icon: BadgePercent, words: "percent off" },
-      { href: "/backoffice/promotions", label: "Promotions", only: "retail", icon: TicketPercent, words: "slow movers markdown sale price lift reduce clearance" },
+      { href: "/backoffice/addons", label: "Add-ons", only: "restaurant", company: true, icon: SlidersHorizontal, words: "options modifiers extras" },
+      { href: "/backoffice/discounts", label: "Discounts", company: true, icon: BadgePercent, words: "percent off" },
+      { href: "/backoffice/promotions", label: "Promotions", only: "retail", company: true, icon: TicketPercent, words: "slow movers markdown sale price lift reduce clearance" },
     ],
   },
   // ---- Finance and stock ----
@@ -129,6 +132,7 @@ export const GROUPS: NavGroup[] = [
     title: "Insights",
     icon: ChartNoAxesCombined,
     links: [
+      { href: "/backoffice/branches", label: "Branches", branches: true, icon: Store, words: "shops locations compare branch sales ranking managers league every branch side by side" },
       { href: "/backoffice/insights/sales", label: "Sales patterns", icon: CalendarRange, words: "busiest day hour peak heatmap trend compare average check" },
       { href: "/backoffice/insights/menu", label: "Menu performance", retail: "Product performance", icon: TrendingUp, words: "best sellers popular slow items not selling ranking" },
       { href: "/backoffice/insights/staff", label: "Staff performance", icon: UserRoundCheck, words: "servers waiters average check covers discounts refunds turn time team" },
@@ -168,7 +172,8 @@ export const GROUPS: NavGroup[] = [
       { href: "/backoffice/suppliers", label: "Suppliers", only: "retail", icon: Truck, words: "vendors wholesalers contacts who we buy from" },
       { href: "/backoffice/stock-counts", label: "Counts", only: "retail", icon: ClipboardCheck, words: "stocktake stock take count inventory audit shelves scan difference variance" },
       { href: "/backoffice/stock-movements", label: "Movements", only: "retail", icon: ArrowLeftRight, words: "history log stock in out sold received adjusted counted" },
-      { href: "/backoffice/transfers", label: "Transfers", branches: true, icon: ArrowRightLeft, words: "send move stock between branches shops another branch transfer note" },
+      { href: "/backoffice/transfers", label: "Transfers", branches: true, icon: ArrowRightLeft, words: "send move stock between branches shops another branch transfer note request ask receive on its way in transit" },
+      { href: "/backoffice/restock", label: "Restock branches", only: "retail", branches: true, icon: PackageOpen, words: "low stock reorder level replenish rebalance spare surplus branch needs send minimum" },
     ],
   },
   // ---- Admin ----
@@ -179,7 +184,7 @@ export const GROUPS: NavGroup[] = [
     icon: Users,
     links: [
       { href: "/backoffice/staff", label: "Staff", icon: Users, words: "people employees users pin logins" },
-      { href: "/backoffice/roles", label: "Roles and permissions", icon: ShieldCheck, words: "access rights manager cashier security" },
+      { href: "/backoffice/roles", label: "Roles and permissions", company: true, icon: ShieldCheck, words: "access rights manager cashier security" },
       { href: "/backoffice/reports/timecards", label: "Time cards", icon: Clock, words: "reports time clock in out hours worked" },
     ],
   },
@@ -189,11 +194,11 @@ export const GROUPS: NavGroup[] = [
     title: "Setup",
     icon: Settings,
     links: [
-      { href: "/backoffice/settings", label: "POS settings", icon: Settings2, words: "settings payment types service charge order types lock takeaway" },
-      { href: "/backoffice/company", label: "Company details", icon: Building2, words: "settings address brn vat number business" },
-      { href: "/backoffice/taxes", label: "Taxes", icon: FileText, words: "vat zero rated exempt tax and charges" },
-      { href: "/backoffice/receipt-design", label: "Receipt design", icon: ReceiptText, words: "logo header footer paper" },
-      { href: "/backoffice/data", label: "Backup and data", icon: Database, words: "settings export download delete transactions" },
+      { href: "/backoffice/settings", label: "POS settings", company: true, icon: Settings2, words: "settings payment types service charge order types lock takeaway" },
+      { href: "/backoffice/company", label: "Company details", company: true, icon: Building2, words: "settings address brn vat number business" },
+      { href: "/backoffice/taxes", label: "Taxes", company: true, icon: FileText, words: "vat zero rated exempt tax and charges" },
+      { href: "/backoffice/receipt-design", label: "Receipt design", company: true, icon: ReceiptText, words: "logo header footer paper" },
+      { href: "/backoffice/data", label: "Backup and data", company: true, icon: Database, words: "settings export download delete transactions" },
       { href: "/backoffice/assistant", label: "EasyPay in Claude", icon: Bot, words: "assistant claude ai chat connector mcp connected apps changes log" },
     ],
   },
@@ -237,17 +242,17 @@ export const isOn = (href: string, path: string) =>
     : under(href, path) && !GROUPS.some((g) => g.links.some((l) => l.href.length > href.length && under(l.href, path)));
 // The group a page sits in, for this kind of business: one address can be in
 // two groups (Stock), one for each kind.
-export const groupOf = (path: string, mode: Mode, premium: boolean, mra = false, many = false) =>
-  groupsFor(mode, premium, mra, many).find((g) => g.links.some((l) => isOn(l.href, path)))?.id ?? null;
+export const groupOf = (path: string, mode: Mode, premium: boolean, mra = false, many = false, limited = false) =>
+  groupsFor(mode, premium, mra, many, limited).find((g) => g.links.some((l) => isOn(l.href, path)))?.id ?? null;
 
 // The groups one kind of business has on its plan, under the names it uses.
 // The menu and the search both draw from this, so they cannot disagree about
 // what exists. A group left with one page is drawn as that page (`flat`), under
 // the page's own name.
-export function groupsFor(mode: Mode, premium: boolean, mra = false, many = false): NavGroup[] {
+export function groupsFor(mode: Mode, premium: boolean, mra = false, many = false, limited = false): NavGroup[] {
   return GROUPS.map((g) => {
     const links = g.links
-      .filter((l) => (!l.only || l.only === mode) && (!l.premium || premium) && (!l.mra || mra) && (!l.branches || many))
+      .filter((l) => (!l.only || l.only === mode) && (!l.premium || premium) && (!l.mra || mra) && (!l.branches || many) && (!l.company || !limited))
       .map((l) => (mode === "retail" ? { ...l, label: l.retail ?? l.label, icon: l.retailIcon ?? l.icon } : l));
     const flat = g.flat || links.length === 1 ? (true as const) : undefined;
     return {
@@ -261,20 +266,20 @@ export function groupsFor(mode: Mode, premium: boolean, mra = false, many = fals
 }
 
 // The menu's sections, each with the groups this business has in it.
-export function sectionsFor(mode: Mode, premium: boolean, mra = false, many = false): NavSection[] {
-  const groups = groupsFor(mode, premium, mra, many);
+export function sectionsFor(mode: Mode, premium: boolean, mra = false, many = false, limited = false): NavSection[] {
+  const groups = groupsFor(mode, premium, mra, many, limited);
   return SECTIONS.map((s) => ({ ...s, groups: groups.filter((g) => g.section === s.id) })).filter((s) => s.groups.length > 0);
 }
 
 // What a page's heading has above it: the group it sits in, where that is not
 // the page itself. Null on the day's page and on a page that is its own line.
-export function over(path: string, mode: Mode, premium: boolean, mra = false, many = false): string | null {
-  const g = groupsFor(mode, premium, mra, many).find((x) => x.links.some((l) => isOn(l.href, path)));
+export function over(path: string, mode: Mode, premium: boolean, mra = false, many = false, limited = false): string | null {
+  const g = groupsFor(mode, premium, mra, many, limited).find((x) => x.links.some((l) => isOn(l.href, path)));
   return g && !g.flat ? g.title : null;
 }
 
 // Every page with the group it sits in, for the search.
-export const pagesOf = (mode: Mode, premium: boolean, mra = false, many = false): (NavLink & { group: string | null })[] => [
+export const pagesOf = (mode: Mode, premium: boolean, mra = false, many = false, limited = false): (NavLink & { group: string | null })[] => [
   { ...HOME, group: null },
-  ...groupsFor(mode, premium, mra, many).flatMap((g) => g.links.map((l) => ({ ...l, group: g.flat ? SECTIONS.find((x) => x.id === g.section)!.title : g.title }))),
+  ...groupsFor(mode, premium, mra, many, limited).flatMap((g) => g.links.map((l) => ({ ...l, group: g.flat ? SECTIONS.find((x) => x.id === g.section)!.title : g.title }))),
 ];

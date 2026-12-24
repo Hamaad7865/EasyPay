@@ -56,6 +56,8 @@ export type TenantActions = {
   setBusinessType: Action;
   setStatus: Action;
   addStore: Action;
+  addStores: Action;
+  setBranches: Action;
   setTillActive: Action;
   addLogin: Action;
   setPassword: Action;
@@ -88,6 +90,7 @@ const ACTIONS: Record<string, string> = {
   "login.password": "Password changed",
   "login.pin": "Till PIN set",
   "store.add": "Store added",
+  "login.branches": "Where a login works changed",
   "tenant.details": "Details changed",
   "till.deactivate": "Till deactivated",
   "till.activate": "Till reactivated",
@@ -219,7 +222,7 @@ export function TenantView({
               <div>
                 <h2>Stores and tills</h2>
                 <p>
-                  {count(stores.length, "store")}, {count(tills.length, "till")}. Every login of this client can use every store; its staff work where its Staff page says.
+                  {count(stores.length, "store")}, {count(tills.length, "till")}. A login sees the stores it works at: every store, or the ones ticked for it under Logins or on its Staff page.
                 </p>
               </div>
             </div>
@@ -233,6 +236,20 @@ export function TenantView({
                 <input name="code" placeholder="Store code, e.g. S2" aria-label="Store code" required />
                 <Submit>Add store</Submit>
               </form>
+            )}
+            {!offline && (
+              <details style={{ padding: "0 20px 14px" }}>
+                <summary style={{ cursor: "pointer" }}>Add many stores at once</summary>
+                <form action={actions.addStores} style={{ marginTop: 10 }}>
+                  {which}
+                  <label className="field">
+                    A store on each line: its name, a comma, its code
+                    <textarea name="stores" rows={6} required placeholder={"Rose Hill, RH\nCurepipe, CPE\nQuatre Bornes"} />
+                    <span className="help">Leave a code out and it is given the next free one: S2, S3. All of them are added, or none.</span>
+                  </label>
+                  <Submit>Add these stores</Submit>
+                </form>
+              </details>
             )}
             <div className="adm-scroll">
               <table className="adm-nowrap">
@@ -361,9 +378,15 @@ export function TenantView({
                   </option>
                 ))}
               </select>
+              {stores.length > 1 && (
+                <select name="store" defaultValue="" aria-label="Works at">
+                  <option value="">Every store</option>
+                  {stores.map((s) => <option key={s.id} value={s.id}>{s.name} only</option>)}
+                </select>
+              )}
               <Submit>Create login</Submit>
             </form>
-            <LoginsTable tenant={tenant.id} logins={logins} setPassword={actions.setPassword} setPin={actions.setPin} setActive={actions.setActive} />
+            <LoginsTable tenant={tenant.id} logins={logins} stores={stores} setBranches={actions.setBranches} setPassword={actions.setPassword} setPin={actions.setPin} setActive={actions.setActive} />
             <p className="adm-note">
               A login opens the back office only when its role has &quot;Sign in to the back office&quot;: an Owner&apos;s and a Manager&apos;s do, a
               {tenant.business_type === "retail" ? "Cashier&apos;s and a Seller&apos;s" : "Cashier&apos;s and a Waiter&apos;s"} do not, unless the client ticks it under Roles and permissions. Staff who only sell need no login: they get

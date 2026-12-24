@@ -73,9 +73,9 @@ function keepSeen(ids: string[]) {
 }
 
 export function TopBar({
-  mode, premium, mra, many, restaurant, id, employee, role, signOut, tourDue, drawn,
+  mode, premium, mra, many, limited, restaurant, id, employee, role, signOut, tourDue, drawn,
 }: {
-  mode: Mode; premium: boolean; mra: boolean; many: boolean;
+  mode: Mode; premium: boolean; mra: boolean; many: boolean; limited: boolean;
   restaurant: string; id: string; employee: string | null; role: string | null;
   signOut: () => Promise<void>;
   // a new owner who has not seen the tour in this browser: it starts by itself on the day's page
@@ -87,7 +87,7 @@ export function TopBar({
   const reduce = useReducedMotion();
   const key = useSearchKey();
   const shop = mode === "retail";
-  const pages = useMemo(() => pagesOf(mode, premium, mra, many), [mode, premium, mra, many]);
+  const pages = useMemo(() => pagesOf(mode, premium, mra, many, limited), [mode, premium, mra, many, limited]);
 
   // where the page is: Today, then its group, then the page (the nearest page that is "on")
   const here = useMemo(() => {

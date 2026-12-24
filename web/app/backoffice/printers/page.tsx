@@ -395,7 +395,7 @@ export default async function PrintersPage({ searchParams }: { searchParams: Sea
   const ctx = await tenantContext();
   // a shop prints receipts only: no bills, no kitchen orders, no kitchen screens
   const shop = ctx.mode === "retail";
-  const { stores, all, cats, one, tills } = await readTenant(ctx.tenantId, async (c) => ({
+  const { stores, all, cats, one, tills } = await readTenant(ctx, async (c) => ({
     stores: (await c.query(`select id, name from stores where tenant_id = $1 and deleted_at is null order by created_at`, [ctx.tenantId])).rows as { id: string; name: string }[],
     all: (
       await c.query(

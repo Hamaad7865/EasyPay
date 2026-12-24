@@ -42,7 +42,7 @@ export async function POST(request: Request) {
   const has = `%${literal(fold(q))}%`;
   const starts = `${literal(fold(q))}%`;
 
-  const groups = await readTenant(ctx.tenantId, async (c) => {
+  const groups = await readTenant(ctx, async (c) => {
     const rows = async <T,>(sql: string) => (await c.query(sql, [ctx.tenantId, has, starts])).rows as T[];
     const s = await loadSettings(c, ctx.tenantId);
     const out: HitGroup[] = [];
@@ -127,7 +127,7 @@ export async function POST(request: Request) {
           await rows<{ name: string; role: string | null }>(
             `select e.name, r.name as role
                from employees e left join roles r on r.id = e.role_id
-              where e.tenant_id = $1 and e.deleted_at is null and ${plain("e.name")} like $2
+              where e.tenant_id = $1 and e.deleted_at is null and staff_mine(e.id) and ${plain("e.name")} like $2
               order by (${plain("e.name")} like $3) desc, e.name limit ${EACH}`,
           )
         ).map((r) => ({ title: r.name, sub: r.role ?? "No role", href: "/backoffice/staff" })),

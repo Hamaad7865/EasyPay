@@ -2,7 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { PackageCheck } from "lucide-react";
 import { tenantContext } from "@/lib/tenant";
-import { readTenant, withTenant } from "@/lib/db";
+import { readShared, withTenant } from "@/lib/db";
 import { loadSettings, money } from "@/lib/settings";
 import { canView, clock, lists } from "@/lib/report";
 import { Card, Empty, Flash, one, PageHead, type Search } from "../ui";
@@ -72,8 +72,8 @@ export default async function DepositsPage({ searchParams }: { searchParams: Sea
   const q = one(sp.q).trim().slice(0, 60);
   const openId = one(sp.id);
   // what is past its date is cancelled first, for a shop set to (its own transaction: this page only reads)
-  await withTenant(ctx.tenantId, (c) => c.query(`select deposits_expire($1)`, [ctx.tenantId])).catch(() => null);
-  const d = await readTenant(ctx.tenantId, async (c) => {
+  await withTenant(ctx, (c) => c.query(`select deposits_expire($1)`, [ctx.tenantId])).catch(() => null);
+  const d = await readShared(ctx, async (c) => {
     const may = await canView(c, ctx.employeeId);
     const paid = (await c.query(`select has_feature($1, 'deposits') as ok`, [ctx.tenantId])).rows[0].ok as boolean;
     const rows = may

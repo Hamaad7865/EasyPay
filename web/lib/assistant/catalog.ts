@@ -23,7 +23,7 @@ export const tone = (q: number): Tone => (q < 0 ? "below" : q === 0 ? "none" : q
 export const rs = (cents: number) => money(cents, 2);
 
 export async function branches(c: PoolClient, t: string): Promise<Branch[]> {
-  return (await c.query(`select id, name from stores where tenant_id = $1 and deleted_at is null order by name`, [t])).rows;
+  return (await c.query(`select id, name from stores where tenant_id = $1 and deleted_at is null and branch_mine(id) order by name`, [t])).rows;
 }
 
 const PRODUCT = `select i.id, i.name, i.price::float8 as price, i.cost::float8 as cost, i.brand, i.sku, i.barcode, i.category_id,

@@ -37,7 +37,9 @@ function check(name, cond, extra) {
   process.env.NODE_PATH = path.join(process.cwd(), 'node_modules');
   require('module').Module._initPaths();
   const { asTenant } = require(path.join(dir, 'hello.js'));
-  const { withTenant } = require(path.join(dir, 'web', 'lib', 'db.js'));
+  const db = require(path.join(dir, 'web', 'lib', 'db.js'));
+  // the back office's helper takes whose transaction it is, with the branches (0160); every one of them here
+  const withTenant = db.withTenant && ((t, fn) => db.withTenant(db.everyBranch(t), fn));
   if (typeof asTenant !== 'function' || typeof withTenant !== 'function') throw new Error('helpers did not export');
 
   const { Client } = require('pg');
@@ -121,7 +123,7 @@ function check(name, cond, extra) {
   // a page that only reads runs in a read-only one. The till API's helper says
   // nothing: a till is noted when it syncs (device_heard).
   {
-    const { readTenant } = require(path.join(dir, 'web', 'lib', 'db.js'));
+    const readTenant = (t, fn) => db.readTenant(db.everyBranch(t), fn);
     const C = crypto.randomUUID(), D = crypto.randomUUID();
     await admin.query(`insert into tenants (id, tenant_id, name) values ('${C}','${C}','H-C'), ('${D}','${D}','H-D')`);
     const marked = async (t) => (await admin.query(

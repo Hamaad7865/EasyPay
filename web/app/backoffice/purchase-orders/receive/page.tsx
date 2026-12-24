@@ -51,7 +51,7 @@ type StockLine = { item_id: string; variant_id: string | null; name: string; var
 export default async function ReceivePage({ searchParams }: { searchParams: Search }) {
   const sp = await searchParams;
   const ctx = await onlyFor("retail");
-  const d = await readTenant(ctx.tenantId, async (c) => {
+  const d = await readTenant(ctx, async (c) => {
     const all = await branches(c, ctx.tenantId);
     const picked = await pickedOf(all);
     // what is offered, and its cost: the branch picked, or the first while none is

@@ -40,6 +40,8 @@ const MESSAGES: Record<string, string> = {
   "login-required": "The login could not be created.",
   "login-already-linked": "That login already belongs to a client.",
   "login-is-platform-admin": "That email is a platform admin's login. Use another email.",
+  "no-stores": "Type a store on each line, as: Rose Hill, RH",
+  "too-many-stores": "That is more than 100 stores. Add them in two goes.",
   "store-code-taken": "That store code is already used by this client.",
   "unknown-till": "That till does not exist.",
   "unknown-store": "That store does not exist.",

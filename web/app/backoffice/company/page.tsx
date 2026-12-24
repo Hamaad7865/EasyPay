@@ -62,7 +62,7 @@ export default async function CompanyPage({ searchParams }: { searchParams: Sear
   const sp = await searchParams;
   const ctx = await tenantContext();
   const mra = onMra(ctx.mra);
-  const d = await readTenant(ctx.tenantId, async (c) => {
+  const d = await readTenant(ctx, async (c) => {
     const t = (await c.query(`select name, brn, vat_number, legal_name, tan, mra_nature from tenants where id = $1`, [ctx.tenantId])).rows[0] as {
       name: string;
       brn: string | null;

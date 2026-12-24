@@ -33,7 +33,7 @@ async function restoreChange(f: FormData) {
   "use server";
   await act("items.edit", PATH, async (_c, ctx) => {
     const id = uuid(f, "id");
-    const w = { grantId: null, tenantId: ctx.tenantId, employeeId: ctx.employeeId, employeeName: ctx.employeeName ?? "", tenantName: ctx.tenantName ?? "", mode: ctx.mode, suspended: ctx.status !== "active" };
+    const w = { grantId: null, tenantId: ctx.tenantId, employeeId: ctx.employeeId, employeeName: ctx.employeeName ?? "", tenantName: ctx.tenantName ?? "", mode: ctx.mode, suspended: ctx.status !== "active", scope: ctx.scope };
     try {
       const { card } = await propose(w, "restore", { change: id }, "Restore, pressed in the back office", "");
       await confirm(w, card.proposal, null, true);
@@ -49,8 +49,8 @@ export default async function AssistantPage({ searchParams }: { searchParams: Se
   const ctx = await tenantContext();
   const h = await headers();
   const address = `${h.get("x-forwarded-proto") ?? "https"}://${h.get("x-forwarded-host") ?? h.get("host") ?? "easypaypos.com"}/mcp`;
-  const d = await readTenant(ctx.tenantId, async (c) => {
-    const [may, owner] = (await c.query(`select has_perm($1, 'assistant.use') as may, has_perm($1, 'employees.edit') as owner`, [ctx.employeeId])).rows.map((r) => [r.may, r.owner])[0] as [boolean, boolean];
+  const d = await readTenant(ctx, async (c) => {
+    const [may, owner] = (await c.query(`select has_perm($1, 'assistant.use') as may, has_perm($1, 'employees.edit') and branch_read() is null as owner`, [ctx.employeeId])).rows.map((r) => [r.may, r.owner])[0] as [boolean, boolean];
     const grants = (
       await c.query(
         `select g.id, e.name as who, to_char(g.created_at at time zone 'Indian/Mauritius', 'DD Mon YYYY HH24:MI') as since,
@@ -65,16 +65,16 @@ export default async function AssistantPage({ searchParams }: { searchParams: Se
         `select l.id, e.name as who, to_char(l.created_at at time zone 'Indian/Mauritius', 'DD Mon YYYY HH24:MI') as at, l.kind, l.asked, l.summary, l.after,
                 l.undo is not null and l.restored_at is null and l.restorable_until > now() as can_restore, l.restored_at is not null as restored
            from assistant_log l join employees e on e.id = l.employee_id
-          where l.tenant_id = $1 order by l.created_at desc limit 60`,
-        [ctx.tenantId],
+          where l.tenant_id = $1 and (branch_read() is null or l.employee_id = $2) order by l.created_at desc limit 60`,
+        [ctx.tenantId, ctx.employeeId],
       )
     ).rows as { id: string; who: string; at: string; kind: string; asked: string | null; summary: string; after: string[] | null; can_restore: boolean; restored: boolean }[];
     const calls = (
       await c.query(
         `select to_char(k.created_at at time zone 'Indian/Mauritius', 'DD Mon HH24:MI') as at, e.name as who, k.tool, k.outcome, k.said
            from assistant_calls k left join employees e on e.id = k.employee_id
-          where k.tenant_id = $1 order by k.created_at desc limit 40`,
-        [ctx.tenantId],
+          where k.tenant_id = $1 and (branch_read() is null or k.employee_id = $2) order by k.created_at desc limit 40`,
+        [ctx.tenantId, ctx.employeeId],
       )
     ).rows as { at: string; who: string | null; tool: string; outcome: string; said: string | null }[];
     return { may, owner, grants, log, calls };

@@ -45,8 +45,8 @@ export function useSearchKey() {
   return key;
 }
 
-export function SearchBox({ mode, premium, mra, many = false }: { mode: Mode; premium: boolean; mra: boolean; many?: boolean }) {
-  const all = useMemo(() => pagesOf(mode, premium, mra, many), [mode, premium, mra, many]);
+export function SearchBox({ mode, premium, mra, many = false, limited = false }: { mode: Mode; premium: boolean; mra: boolean; many?: boolean; limited?: boolean }) {
+  const all = useMemo(() => pagesOf(mode, premium, mra, many, limited), [mode, premium, mra, many, limited]);
   const router = useRouter();
   const path = usePathname();
   const dialog = useRef<HTMLDialogElement>(null);

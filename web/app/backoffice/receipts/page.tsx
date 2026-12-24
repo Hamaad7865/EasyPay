@@ -38,7 +38,7 @@ export default async function ReceiptsPage({ searchParams }: { searchParams: Sea
   const q = one(sp.q).trim().slice(0, 60);
   const view: "days" | "check" | "find" = q ? "find" : one(sp.view) === "check" ? "check" : "days";
   const asked = UUID.test(one(sp.r)) ? one(sp.r) : null;
-  const d = await readTenant(ctx.tenantId, async (c) => {
+  const d = await readTenant(ctx, async (c) => {
     const { l, ok, s } = await reportStart(c, ctx.tenantId, ctx.employeeId);
     const f = filters(sp, l.tz, (await pickedOf(l.stores))?.id ?? null);
     const may = (

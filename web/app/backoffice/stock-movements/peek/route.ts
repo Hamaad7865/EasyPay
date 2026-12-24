@@ -29,7 +29,7 @@ export async function GET(req: Request) {
   const id = asked.get("id") ?? "";
   if (!KINDS.includes(kind) || !UUID.test(id)) return new Response("Not found", { status: 404 });
 
-  const got = await readTenant(ctx.tenantId, async (c): Promise<Paper | "refused" | null> => {
+  const got = await readTenant(ctx, async (c): Promise<Paper | "refused" | null> => {
     const t = ctx.tenantId;
     const moved = async (where: string) =>
       (
@@ -49,15 +49,23 @@ export async function GET(req: Request) {
       const r = (
         await c.query(
           `select x.number, (x.created_at at time zone ${DAY})::date::text as day, a.name as from_name, b.name as to_name, x.note
-             from stock_transfers x join stores a on a.tenant_id = x.tenant_id and a.id = x.from_store
-             join stores b on b.tenant_id = x.tenant_id and b.id = x.to_store
+             from stock_transfers x join branch_list() a on a.id = x.from_store
+             join branch_list() b on b.id = x.to_store
             where x.tenant_id = $1 and x.id = $2 and x.deleted_at is null`,
           [t, id],
         )
       ).rows[0];
       if (!r) return null;
-      // what was sent: the quantities that left the first branch
-      const sent = (await moved(`m.ref_type = 'transfer' and m.reason = 'transfer_out'`)).map((x) => ({ name: x.name, qty: -x.qty }));
+      // what was sent, from its own lines: the other branch's movements are not there for someone limited to this one
+      const sent = (
+        await c.query(
+          `select i.name || coalesce(', ' || v.name, '') as name, l.qty
+             from stock_transfer_lines l join items i on i.tenant_id = l.tenant_id and i.id = l.item_id
+             left join item_variants v on v.tenant_id = l.tenant_id and v.id = l.variant_id
+            where l.tenant_id = $1 and l.transfer_id = $2 order by i.name, v.name`,
+          [t, id],
+        )
+      ).rows as { name: string; qty: number }[];
       return plain(r.number, movedSlip("Transfer", r.number, r.day, [`${r.from_name} to ${r.to_name}`, ...(r.note ? [r.note] : [])], sent));
     }
 

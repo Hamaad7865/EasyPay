@@ -72,7 +72,7 @@ export const MOVES_SQL = `
          m.branch,
          case when m.ref_type = 'receipt' and r.id is not null then 'receipt'
               when m.ref_type = 'invoice' and n.id is not null then 'invoice'
-              when m.ref_type = 'transfer' and t.id is not null then 'transfer'
+              when m.ref_type in ('transfer', 'transfer_back', 'transfer_short') and t.id is not null then 'transfer'
               when m.ref_type = 'delivery' and d.id is not null then 'delivery'
               when m.ref_type = 'count' and k.id is not null then 'count' end as doc_kind,
          coalesce(r.id, n.id, t.id, d.id, k.id) as doc_id,
@@ -84,7 +84,7 @@ export const MOVES_SQL = `
     left join employees e on e.tenant_id = $1 and e.id = m.employee_id
     left join receipts r on r.tenant_id = $1 and r.id = m.receipt_id and m.ref_type = 'receipt'
     left join invoices n on n.tenant_id = $1 and n.id = m.ref_id and m.ref_type = 'invoice'
-    left join stock_transfers t on t.tenant_id = $1 and t.id = m.ref_id and m.ref_type = 'transfer'
+    left join stock_transfers t on t.tenant_id = $1 and t.id = m.ref_id and m.ref_type in ('transfer', 'transfer_back', 'transfer_short')
     left join deliveries d on d.tenant_id = $1 and d.id = m.ref_id and m.ref_type = 'delivery'
     left join stock_counts k on k.tenant_id = $1 and k.id = m.ref_id and m.ref_type = 'count'
    where ($4::text is null or m.reason = $4::text)

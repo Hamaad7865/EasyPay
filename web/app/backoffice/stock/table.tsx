@@ -3,6 +3,7 @@
 import { useMemo } from "react";
 import { Back, Chev, fold, NoMatch, Seg, SortTh, type Start, TableSearch, useTable } from "../table-kit";
 import { Submit } from "../busy";
+import { COLUMNS, PerBranch, someOf } from "./per-branch";
 
 // quantities are thousandths; `q_shown` and `sold7_shown` are the same as people read them. With All branches of
 // several, `at` is each branch's quantity as read, by branch id, and `lowAt` the branches where it is low or out.
@@ -23,8 +24,9 @@ const SHOW = [
 // opens it to add a delivery or to set the quantity after counting the shelf.
 // `side`: All branches of several, each in a column of its own; nothing is changed from there, a branch is picked
 // first. `store`: the branch a change is for (multi-branch, the spec's section 6).
-export function StockTable({ rows, start, change, side = [], store }: { rows: StockRow[]; start: Start; change: Action; side?: { id: string; name: string }[]; store: string | null }) {
+export function StockTable({ rows, start, change, side: branches = [], store }: { rows: StockRow[]; start: Start; change: Action; side?: { id: string; name: string }[]; store: string | null }) {
   const t = useTable("/backoffice/stock", start);
+  const side = branches.length <= COLUMNS ? branches : [];
   const show = t.get("show");
   const hay = useMemo(() => new Map(rows.map((r) => [r.id, fold(`${r.name} ${r.cat ?? ""}`)])), [rows]);
   const shown = t.sorted(
@@ -58,7 +60,7 @@ export function StockTable({ rows, start, change, side = [], store }: { rows: St
               <th />
               <SortTh t={t} k="name" label="Item" />
               <SortTh t={t} k="category" label="Category" />
-              <SortTh t={t} k="stock" label={side.length ? "All branches" : "In stock"} num />
+              <SortTh t={t} k="stock" label={branches.length ? "All branches" : "In stock"} num />
               {side.map((b) => <th key={b.id} className="num">{b.name}</th>)}
               <th>Status</th>
               <SortTh t={t} k="sold" label="Sold in 7 days" num />
@@ -81,7 +83,7 @@ export function StockTable({ rows, start, change, side = [], store }: { rows: St
                     {r.q <= 0 ? (
                       <span className="badge red">Out</span>
                     ) : r.lowAt?.length ? (
-                      <span className="badge amber">Low at {r.lowAt.join(", ")}</span>
+                      <span className="badge amber">Low at {someOf(r.lowAt)}</span>
                     ) : r.q <= LOW ? (
                       <span className="badge amber">Low</span>
                     ) : (
@@ -94,6 +96,7 @@ export function StockTable({ rows, start, change, side = [], store }: { rows: St
                   <tr key={r.id + "-open"} className="open-body">
                     <td colSpan={6 + side.length}>
                       <div className="open-panel">
+                        {branches.length > COLUMNS && <PerBranch branches={branches} at={r.at} lowAt={r.lowAt} />}
                         {store ? (
                         <form action={change} className="bo-toolbar" style={{ margin: 0 }}>
                           <input type="hidden" name="id" value={r.id} />

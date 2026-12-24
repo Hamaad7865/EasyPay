@@ -129,7 +129,7 @@ export async function saveFloor(
   const gone = (Array.isArray(removed) ? removed : []).filter((id) => UUID.test(String(id)));
   const goneElements = (Array.isArray(removedElements) ? removedElements : []).filter((id) => UUID.test(String(id)));
   try {
-    await withTenant(ctx.tenantId, async (c) => {
+    await withTenant(ctx, async (c) => {
       const store = await c.query(`select 1 from stores where tenant_id = $1 and id = $2 and deleted_at is null`, [ctx.tenantId, storeId]);
       if (store.rowCount !== 1) throw new Error("unknown-store");
       if (gone.length > 0) {
@@ -203,7 +203,7 @@ export async function renameFloor(storeId: string, from: string, to: string): Pr
   const next = floorName(to);
   if (!UUID.test(storeId) || !next) return { error: "Give the floor a name." };
   if (next === from) return { ok: true };
-  const outcome = await withTenant(ctx.tenantId, async (c) => {
+  const outcome = await withTenant(ctx, async (c) => {
     const clash = await c.query(
       `select 1 from tables where tenant_id = $1 and store_id = $2 and lower(area) = lower($3) and area <> $4 and deleted_at is null limit 1`,
       [ctx.tenantId, storeId, next, from],
@@ -232,7 +232,7 @@ export async function deleteFloor(storeId: string, floor: string): Promise<Resul
   const ctx = who.ctx;
   if (!UUID.test(storeId)) return { error: "Unknown store." };
   try {
-    await withTenant(ctx.tenantId, async (c) => {
+    await withTenant(ctx, async (c) => {
       await refuseBusy(c, ctx.tenantId, storeId, `tb.area = $3`, [floor]);
       for (const table of ["tables", "floor_elements"]) {
         await c.query(`update ${table} set deleted_at = now() where tenant_id = $1 and store_id = $2 and area = $3 and deleted_at is null`, [

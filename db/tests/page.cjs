@@ -17,13 +17,21 @@ const React = require(path.join(WEB, 'node_modules', 'react'));
 const { renderToStaticMarkup } = require(path.join(WEB, 'node_modules', 'react-dom', 'server'));
 
 function loader(client, ctx, route) {
-  // the page's transaction: the tenant's role and the tenant, as web/lib/db.ts opens one
-  const asTenant = async (tenantId, fn) => {
-    if (tenantId !== ctx.tenantId) throw new Error('a page asked for another tenant: ' + tenantId);
+  // the page's transaction: the tenant's role, the tenant and the branches the login is limited to, as web/lib/db.ts
+  // opens one. A page that reads is told which branches there are to see, a change which it may touch (0160).
+  const asTenant = (limit) => async (whose, fn) => {
+    if (typeof whose !== 'object' || whose.scope === undefined) throw new Error('a page left out the branches its login is limited to');
+    if (whose.tenantId !== ctx.tenantId) throw new Error('a page asked for another tenant: ' + whose.tenantId);
+    const list = whose.scope ? '{' + whose.scope.join(',') + '}' : '';
     await client.query('SET LOCAL ROLE app_user');
-    await client.query(`select set_config('app.tenant_id', $1, true)`, [tenantId]);
-    try { return await fn(client); } finally { await client.query('RESET ROLE'); }
+    await client.query(`select set_config('app.tenant_id', $1, true), set_config('app.read_branches', $2, true), set_config('app.write_branches', $3, true)`,
+      [whose.tenantId, limit === 'read' ? list : '', limit === 'write' ? list : '']);
+    try { return await fn(client); } finally {
+      // (after an error in SQL nothing more is asked of this transaction: the caller rolls it back)
+      await client.query('RESET ROLE').then(() => client.query(`select set_config('app.read_branches', '', true), set_config('app.write_branches', '', true)`)).catch(() => {});
+    }
   };
+  const everyBranch = (tenantId) => ({ tenantId, scope: null });
   const icon = () => null;
   const stubs = {
     'next/link': { __esModule: true, default: ({ href, children, prefetch, ...rest }) => React.createElement('a', { href, ...rest }, children), useLinkStatus: () => ({ pending: false }) },
@@ -39,10 +47,15 @@ function loader(client, ctx, route) {
       headers: async () => new Map([['host', 'easypaypos.com'], ['x-forwarded-proto', 'https']]),
     },
     '@/lib/tenant': {
-      tenantContext: async () => ctx, requirePerm: async () => ctx, isSuspended: () => false,
+      tenantContext: async () => ctx, requirePerm: async () => ctx, isSuspended: () => false, isLimited: (c) => c.scope !== null,
       onlyFor: async (mode) => { if (ctx.mode !== mode) throw new Error('not found'); return ctx; },
     },
-    '@/lib/db': { readTenant: asTenant, withTenant: asTenant, ask: (sql, params) => client.query(sql, params) },
+    '@/lib/db': {
+      readTenant: asTenant('read'), withTenant: asTenant('write'), everyBranch, readShared: (whose, fn) => asTenant('read')(everyBranch(whose.tenantId), fn),
+      branchRefusal: (e) => (e?.message === 'company-only' ? 'Every branch shares this. Only a login that works at every branch can change it. Nothing was changed.'
+        : e?.message === 'other-branch' ? 'That belongs to a branch you do not work at. Nothing was changed.' : null),
+      ask: (sql, params) => client.query(sql, params),
+    },
     'lucide-react': new Proxy({}, { get: () => icon }),
   };
   const cache = {};
@@ -66,6 +79,8 @@ function loader(client, ctx, route) {
       if (name.startsWith('.')) return name.endsWith('.css') ? {} : load(resolve(path.join(path.dirname(file), name)));
       if (name === 'pg') return {};
       if (name.startsWith('node:')) return require(name);
+      // what moves on a page is drawn as it starts: the real library, which renders on a server as Next has it do
+      if (name === 'framer-motion' || name === 'qrcode-generator') return require(path.join(WEB, 'node_modules', name));
       throw new Error('an import this test has no stand-in for: ' + name + ' in ' + file);
     };
     new Function('require', 'module', 'exports', js)(req, mod, mod.exports);
@@ -77,7 +92,7 @@ function loader(client, ctx, route) {
 // The page at `href` (as the menu links to it), for the person `ctx`:
 // { tenantId, employeeId, mode, ... }. `sp` are the address's ?parameters,
 // `params` the [id] parts of a page that has them (then `file` names it).
-const whoOf = (ctx) => ({ userId: 'test', role: 'Owner', status: 'active', statusReason: null, tenantName: 'Test', employeeName: 'Owner', ...ctx });
+const whoOf = (ctx) => ({ userId: 'test', role: 'Owner', status: 'active', statusReason: null, tenantName: 'Test', employeeName: 'Owner', scope: null, ...ctx });
 async function open(client, ctx, href, sp = {}, { params, file } = {}) {
   const who = whoOf(ctx);
   const load = loader(client, who, href);
@@ -88,6 +103,20 @@ async function open(client, ctx, href, sp = {}, { params, file } = {}) {
   let el = await Page(props);
   while (el && typeof el.type === 'function' && el.type.constructor.name === 'AsyncFunction') el = await el.type(el.props);
   return renderToStaticMarkup(el);
+}
+
+// The server action a page's form was given, by the name of its function: a page keeps them beside itself and exports
+// none. Null when the page draws no such form for this person.
+async function element(client, ctx, href, action) {
+  const who = whoOf(ctx);
+  const el = await loader(client, who, href)(path.join(WEB, 'app', href.replace(/^\//, ''), 'page.tsx')).default({ searchParams: Promise.resolve({}) });
+  const find = (x) => {
+    if (Array.isArray(x)) { for (const y of x) { const f = find(y); if (f) return f; } return null; }
+    if (!x || typeof x !== 'object' || !x.props) return null;
+    if (typeof x.props.action === 'function' && x.props.action.name === action) return x.props.action;
+    return find(x.props.children);
+  };
+  return find(el);
 }
 
 // what a page says, without its markup
@@ -108,4 +137,4 @@ const stats = (html) => [...html.matchAll(/<div class="stat-label">(.*?)<\/div><
 // helper of web/lib. `file` is its path under web/, as 'app/backoffice/items/export/route.ts'.
 const code = (client, ctx, file) => loader(client, whoOf(ctx), '/' + file)(path.join(WEB, file));
 
-module.exports = { open, code, text, rowsOf, stats };
+module.exports = { open, code, text, rowsOf, stats, element };

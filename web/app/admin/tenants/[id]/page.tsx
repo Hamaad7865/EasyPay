@@ -2,7 +2,7 @@ import { X509Certificate } from "node:crypto";
 import { revalidatePath } from "next/cache";
 import { cookies } from "next/headers";
 import { notFound, redirect } from "next/navigation";
-import { db, withTenant } from "@/lib/db";
+import { db, everyBranch, withTenant } from "@/lib/db";
 import { hashPin, isPin } from "@/lib/pin";
 import { isOffline } from "@/lib/plan";
 import { adminMessage, PREMIUM_MRA, requirePlatformAdmin } from "@/lib/platform";
@@ -209,8 +209,16 @@ async function addLogin(formData: FormData) {
   const login = await loginForRestaurant({ email, password, name });
   if (!login.ok) back(tenantId, "error", login.message);
   const { userId, created } = login as { userId: string; created: boolean };
+  // one branch, or every branch when none is named; both in one statement, so there is never a login that sees more
+  // than it should
+  const store = String(formData.get("store") ?? "");
   try {
-    await db().query(`select platform.add_login($1, $2, $3, $4, $5)`, [adminId, tenantId, name, role, userId]);
+    await db().query(
+      UUID.test(store)
+        ? `select platform.set_login_branches($1, $2, platform.add_login($1, $2, $3, $4, $5), array[$6::uuid])`
+        : `select platform.add_login($1, $2, $3, $4, $5)`,
+      UUID.test(store) ? [adminId, tenantId, name, role, userId, store] : [adminId, tenantId, name, role, userId],
+    );
   } catch (e) {
     if (created) await removeLogin(userId);
     back(tenantId, "error", adminMessage(e));
@@ -263,7 +271,7 @@ async function setPin(formData: FormData) {
   const pin = String(formData.get("pin") ?? "");
   if (!UUID.test(employeeId)) notFound();
   if (!isPin(pin)) back(tenantId, "error", "A PIN is 4 digits.");
-  const name = await withTenant(tenantId, (c) =>
+  const name = await withTenant(everyBranch(tenantId), (c) =>
     c
       .query(
         `update employees set pin_hash = $3
@@ -314,7 +322,52 @@ async function addStore(formData: FormData) {
     back(tenantId, "error", adminMessage(e));
   }
   revalidatePath(`/admin/tenants/${tenantId}`);
-  back(tenantId, "notice", "Store added. Every login of this client can use it.");
+  back(tenantId, "notice", "Store added. Whoever works at every store works at it too.");
+}
+
+// Many stores at once (platform.add_stores, 0162): a line each, "Name, CODE". A line with no code is given the next
+// free one, S2, S3 and so on. All of them are added or none.
+async function addStores(formData: FormData) {
+  "use server";
+  const { adminId, tenantId } = await tenantOf(formData);
+  const lines = String(formData.get("stores") ?? "").split("\n").map((l) => l.trim()).filter(Boolean);
+  if (lines.length === 0) back(tenantId, "error", "Type a store on each line, as: Rose Hill, RH");
+  const taken = new Set(((await db().query(`select code from stores where tenant_id = $1`, [tenantId])).rows as { code: string }[]).map((r) => r.code));
+  const typed = lines.map((l) => {
+    const at = l.search(/[,;\t][^,;\t]*$/);
+    return at < 0 ? { name: l, code: "" } : { name: l.slice(0, at).trim(), code: l.slice(at + 1).trim().toUpperCase() };
+  });
+  for (const t of typed) if (t.code) taken.add(t.code);
+  let next = 2;
+  for (const t of typed) {
+    if (t.code) continue;
+    while (taken.has(`S${next}`)) next++;
+    t.code = `S${next++}`;
+  }
+  try {
+    await db().query(`select platform.add_stores($1, $2, $3::jsonb)`, [adminId, tenantId, JSON.stringify(typed)]);
+  } catch (e) {
+    const bad = /^bad-line:(\d+):(.+)$/.exec(e instanceof Error ? e.message : "");
+    back(tenantId, "error", bad ? `Line ${bad[1]} (${typed[Number(bad[1]) - 1]?.name ?? ""}): ${adminMessage(new Error(bad[2]))} None of them was added.` : adminMessage(e));
+  }
+  revalidatePath(`/admin/tenants/${tenantId}`);
+  back(tenantId, "notice", `${typed.length} ${typed.length === 1 ? "store" : "stores"} added. Whoever works at every store works at them too.`);
+}
+
+// Where a login works: some stores, whose figures and stock are then all it sees, or every store (none ticked).
+async function setBranches(formData: FormData) {
+  "use server";
+  const { adminId, tenantId } = await tenantOf(formData);
+  const employeeId = String(formData.get("employee") ?? "");
+  if (!UUID.test(employeeId)) notFound();
+  const stores = formData.getAll("store").map(String).filter((s) => UUID.test(s));
+  try {
+    await db().query(`select platform.set_login_branches($1, $2, $3, $4::uuid[])`, [adminId, tenantId, employeeId, stores]);
+  } catch (e) {
+    back(tenantId, "error", adminMessage(e));
+  }
+  revalidatePath(`/admin/tenants/${tenantId}`);
+  back(tenantId, "notice", stores.length ? "Saved where that login works. It sees those stores only." : "That login works at every store.");
 }
 
 async function setTillActive(formData: FormData) {
@@ -555,7 +608,7 @@ export default async function TenantPage({
       .then((r) => r.rows as Till[]),
     pool
       .query(
-        `select e.id, e.name, r.name as role, e.is_active, u.email, e.pin_hash is not null as has_pin
+        `select e.id, e.name, r.name as role, e.is_active, u.email, e.pin_hash is not null as has_pin, employee_branches(e.id) as stores
            from employees e
            left join roles r on r.id = e.role_id
            left join neon_auth."user" u on u.id = e.auth_user_id
@@ -622,7 +675,7 @@ export default async function TenantPage({
       error={sp.error}
       notice={sp.notice}
       actions={{
-        setDetails, setPlan, setFeatures, setBusinessType, setStatus, addStore, setTillActive, addLogin, setPassword, setPin, setActive,
+        setDetails, setPlan, setFeatures, setBusinessType, setStatus, addStore, addStores, setBranches, setTillActive, addLogin, setPassword, setPin, setActive,
         addTablet, moveTablet, endCode, openBackOffice, removeTill, renameTill, removeCode, goLive, backToSettingUp,
         setMra, setTillMraIds, setMraConnection,
       }}

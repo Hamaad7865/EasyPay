@@ -27,7 +27,7 @@ export async function GET(req: Request) {
   if (ctx.mode !== "retail") return new Response("Not found", { status: 404 });
   const asked = new URL(req.url).searchParams;
   const f = moveFilters((k) => asked.get(k) ?? "");
-  const d = await readTenant(ctx.tenantId, async (c) => {
+  const d = await readTenant(ctx, async (c) => {
     // the branch the page showed (multi-branch)
     const all = await branches(c, ctx.tenantId);
     const branch = await pickedOf(all);

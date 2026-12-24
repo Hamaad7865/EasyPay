@@ -83,13 +83,13 @@ export type Lists = {
 // that was removed, is still offered: their sales are still in the reports.
 // All five lists come back from one query: every query is a trip to the
 // database and back, and these were five of them at the top of every report.
-const list = (from: string, order: string) =>
-  `coalesce((select json_agg(json_build_object('id', x.id, 'name', x.name) order by ${order}) from ${from} x where x.tenant_id = $1), '[]'::json)`;
+const list = (from: string, order: string, only = "true") =>
+  `coalesce((select json_agg(json_build_object('id', x.id, 'name', x.name) order by ${order}) from ${from} x where x.tenant_id = $1 and ${only}), '[]'::json)`;
 // the account's branches as lib/branch.ts has them, in the order they were made
 const STORES = `coalesce((select json_agg(json_build_object('id', s.id, 'name', s.name, 'address', s.address, 'phone', s.phone) order by s.created_at, s.id)
                           from stores s where s.tenant_id = $1 and s.deleted_at is null), '[]'::json)`;
 const LISTS = `(select timezone from stores where tenant_id = $1 and deleted_at is null order by created_at limit 1) as tz,
-              ${list("employees", "x.name")} as employees,
+              ${list("employees", "x.name", "staff_mine(x.id)")} as employees,
               ${list("dining_options", "x.sort_order, x.name")} as dining,
               ${list("payment_types", "x.sort_order, x.name")} as payments,
               ${list("taxes", "x.rate_bp desc, x.name")} as taxes,

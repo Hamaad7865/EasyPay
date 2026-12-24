@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { onlyFor, type TenantContext } from "@/lib/tenant";
+import { isLimited, onlyFor, type TenantContext } from "@/lib/tenant";
 import { readTenant } from "@/lib/db";
 import type { PoolClient } from "pg";
 import { act, on, Refused, text, UUID } from "@/lib/action";
@@ -394,7 +394,7 @@ export default async function ProductPage({ params, searchParams }: { params: Pr
   const ctx = await onlyFor("retail");
   const isNew = id === "new";
   if (!isNew && !UUID.test(id)) notFound();
-  const d = await readTenant(ctx.tenantId, async (c) => {
+  const d = await readTenant(ctx, async (c) => {
     const all = await branches(c, ctx.tenantId);
     // each branch's stock of it and its reorder level there (multi-branch)
     const levels = isNew
@@ -411,7 +411,7 @@ export default async function ProductPage({ params, searchParams }: { params: Pr
         ? Promise.resolve({ rows: [] as ItemRow[] })
         : c.query(
             `select i.id, i.name, i.price, i.cost, i.category_id, i.brand, i.supplier_id, i.supplier_code, i.sku, i.barcode,
-                    i.is_available, i.open_price, i.track_stock, i.option_names, coalesce(i.stock_qty, 0)::int as stock_qty, i.sold_by, i.picture_id,
+                    i.is_available, i.open_price, i.track_stock, i.option_names, stock_seen(i.tenant_id, i.id, i.stock_qty)::int as stock_qty, i.sold_by, i.picture_id,
                     (select it.tax_id from item_taxes it where it.tenant_id = i.tenant_id and it.item_id = i.id and it.deleted_at is null limit 1) as tax_id,
                     (select l.reorder_point from stock_levels l where l.tenant_id = i.tenant_id and l.item_id = i.id and l.reorder_point is not null limit 1) as reorder_point,
                     (select l.reorder_qty from stock_levels l where l.tenant_id = i.tenant_id and l.item_id = i.id and l.reorder_qty is not null limit 1) as reorder_qty
@@ -513,15 +513,16 @@ export default async function ProductPage({ params, searchParams }: { params: Pr
         title={item ? item.name : "New product"}
         lede={
           item
-            ? `${hasLines ? `${lines.length} ${lines.length === 1 ? "variant" : "variants"}, ` : ""}${fmtQty(onHand)} on hand${many ? `: ${d.all.map((b) => `${b.name} ${fmtQty(at(b.id)?.qty ?? 0)}`).join(", ")}` : ""}.`
+            ? `${hasLines ? `${lines.length} ${lines.length === 1 ? "variant" : "variants"}, ` : ""}${fmtQty(onHand)} on hand${many && d.all.length <= 6 ? `: ${d.all.map((b) => `${b.name} ${fmtQty(at(b.id)?.qty ?? 0)}`).join(", ")}` : ""}.`
             : "What it is, what it costs and sells for, and who supplies it. Sizes and colours are added once it is saved."
         }
       >
         <Link href={PATH} className="btn btn-quiet">Back to products</Link>
         {item && <Link href={`${PATH}/labels?product=${item.id}`} className="btn btn-quiet">Print labels</Link>}
-        <Submit form="product">{item ? "Save" : "Save product"}</Submit>
+        {!isLimited(ctx) && <Submit form="product">{item ? "Save" : "Save product"}</Submit>}
       </PageHead>
       <Flash sp={sp} />
+      {isLimited(ctx) && <p className="note">Every branch shares its products, so this is changed by someone who works at every branch. Your own stock is changed under Stock on hand.</p>}
       <div className="grid-2">
         <form id="product" action={saveProduct}>
           {item && <input type="hidden" name="id" value={item.id} />}

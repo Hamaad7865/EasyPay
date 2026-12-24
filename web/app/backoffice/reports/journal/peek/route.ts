@@ -21,7 +21,7 @@ export async function GET(req: Request) {
   const kind = asked.get("kind") ?? "";
   const id = asked.get("id") ?? "";
   if ((kind !== "receipt" && kind !== "invoice") || !UUID.test(id)) return new Response("Not found", { status: 404 });
-  const got = await readTenant(ctx.tenantId, (c) => salePaper(c, ctx.tenantId, ctx.employeeId, kind, id, ctx.mode === "retail", true));
+  const got = await readTenant(ctx, (c) => salePaper(c, ctx.tenantId, ctx.employeeId, kind, id, ctx.mode === "retail", true));
   if (got === "refused") return new Response("You are not allowed to see this.", { status: 403 });
   if (!got) return new Response("Not found", { status: 404 });
   return Response.json(got, { headers: { "Cache-Control": "private, max-age=30" } });

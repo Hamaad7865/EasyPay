@@ -64,7 +64,7 @@ export default async function DataPage({ searchParams }: { searchParams: Search 
   const ctx = await tenantContext();
   const shop = ctx.mode === "retail";
   const w = words(ctx.mode);
-  const d = await readTenant(ctx.tenantId, async (c) => ({
+  const d = await readTenant(ctx, async (c) => ({
     name: (await c.query(`select name from tenants where id = $1`, [ctx.tenantId])).rows[0].name as string,
     counts: (
       await c.query(

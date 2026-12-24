@@ -26,7 +26,7 @@ async function newOrder(f: FormData) {
     const supplier = String(f.get("supplier") ?? "");
     if (!UUID.test(supplier)) throw new Error("pick-supplier");
     const day = String(f.get("expected") ?? "");
-    const made = await withTenant(ctx.tenantId, async (c) => {
+    const made = await withTenant(ctx, async (c) => {
       // an order is delivered to one branch (multi-branch): the one picked, or the one chosen here
       const store = await formBranch(c, ctx.tenantId, f.get("store"));
       if (!store) throw new Error("pick-branch");
@@ -60,7 +60,7 @@ export default async function PurchaseOrdersPage({ searchParams }: { searchParam
   const sp = await searchParams;
   const ctx = await onlyFor("retail");
   const show = one(sp.show) === "done" ? "done" : "open";
-  const d = await readTenant(ctx.tenantId, async (c) => {
+  const d = await readTenant(ctx, async (c) => {
     const all = await branches(c, ctx.tenantId);
     const picked = await pickedOf(all);
     const working = workingBranch(all, picked);

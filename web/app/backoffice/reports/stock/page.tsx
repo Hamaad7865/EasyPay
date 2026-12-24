@@ -37,7 +37,7 @@ export default async function StockReports({ searchParams }: { searchParams: Sea
   const asked = one(sp.view);
   const view: View = VIEWS.some(([v]) => v === asked) ? (asked as View) : "value";
   const days = DAYS.includes(Number(one(sp.days))) ? Number(one(sp.days)) : 60;
-  const d = await readTenant(ctx.tenantId, async (c) => {
+  const d = await readTenant(ctx, async (c) => {
     const { l, ok, s } = await reportStart(c, ctx.tenantId, ctx.employeeId);
     const may = (await c.query(`select has_perm($1, 'stock.view') as stock, has_perm($1, 'costs.view') as costs`, [ctx.employeeId])).rows[0] as {
       stock: boolean; costs: boolean;

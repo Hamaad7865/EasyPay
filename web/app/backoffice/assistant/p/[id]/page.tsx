@@ -18,7 +18,7 @@ const who = (ctx: Awaited<ReturnType<typeof tenantContext>>) => ({
   employeeName: ctx.employeeName ?? "",
   tenantName: ctx.tenantName ?? "",
   mode: ctx.mode,
-  suspended: ctx.status !== "active",
+  suspended: ctx.status !== "active", scope: ctx.scope,
 });
 
 async function decide(f: FormData) {
@@ -31,7 +31,7 @@ async function decide(f: FormData) {
     await cancel(who(ctx), id);
     redirect(`${back}?ok=${encodeURIComponent("Cancelled. Nothing was changed.")}`);
   }
-  const card = await readTenant(ctx.tenantId, async (c) => (await c.query(`select card from assistant_proposals where tenant_id = $1 and id = $2`, [ctx.tenantId, id])).rows[0]?.card as PreviewCard | undefined);
+  const card = await readTenant(ctx, async (c) => (await c.query(`select card from assistant_proposals where tenant_id = $1 and id = $2`, [ctx.tenantId, id])).rows[0]?.card as PreviewCard | undefined);
   if (card?.typeName && String(f.get("typed") ?? "").trim().toLowerCase() !== card.typeName.trim().toLowerCase()) {
     redirect(`${back}?err=${encodeURIComponent(`Type ${card.typeName} to confirm.`)}`);
   }
@@ -49,7 +49,7 @@ export default async function ProposalPage({ params, searchParams }: { params: P
   const sp = await searchParams;
   const ctx = await tenantContext();
   const p = UUID.test(id)
-    ? await readTenant(ctx.tenantId, async (c) =>
+    ? await readTenant(ctx, async (c) =>
         (await c.query(`select card, employee_id, used_at is not null as used, expires_at < now() as late from assistant_proposals where tenant_id = $1 and id = $2`, [ctx.tenantId, id])).rows[0],
       )
     : null;

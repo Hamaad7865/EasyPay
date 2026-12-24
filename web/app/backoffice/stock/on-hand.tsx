@@ -70,7 +70,7 @@ type Line = {
 // line's total and every branch beside it, judged low at each branch against its own reorder point.
 // Drawn after the approved "Stock on hand" board.
 export async function OnHand({ sp, ctx }: { sp: Record<string, string | string[] | undefined>; ctx: TenantContext }) {
-  const d = await readTenant(ctx.tenantId, async (c) => {
+  const d = await readTenant(ctx, async (c) => {
     const all = await branches(c, ctx.tenantId);
     const picked = await pickedOf(all);
     const working = workingBranch(all, picked);
@@ -79,8 +79,10 @@ export async function OnHand({ sp, ctx }: { sp: Record<string, string | string[]
       loadSettings(c, ctx.tenantId),
     ]);
     // one branch's lines, or every branch's, each with its branch
-    const per: { store: string; lines: Line[] }[] = [];
-    for (const b of working ? [working] : all) per.push({ store: b.id, lines: (await c.query(`select * from stock_on_hand($1, $2)`, [ctx.tenantId, b.id])).rows as Line[] });
+    // (asked together: one trip to the database, however many branches there are)
+    const per = await Promise.all((working ? [working] : all).map(async (b) => ({
+      store: b.id, lines: (await c.query(`select * from stock_on_hand($1, $2)`, [ctx.tenantId, b.id])).rows as Line[],
+    })));
     return { may: may.rows[0] as { view: boolean; adjust: boolean; costs: boolean; receive: boolean; count: boolean }, all, picked, working, per, decimals: settings.decimals };
   });
   // All branches of several: a line is the sum of its branches, and each is shown beside it

@@ -62,7 +62,7 @@ export default async function TaxesPage({ searchParams }: { searchParams: Search
   const prices = shop ? "Prices" : "Menu prices";
   const item = shop ? "product" : "item";
   const items = shop ? "products" : "items";
-  const rows = await readTenant(ctx.tenantId, (c) =>
+  const rows = await readTenant(ctx, (c) =>
     c
       .query(
         `select t.id, t.name, t.rate_bp, t.type, t.is_default, t.mra_code,

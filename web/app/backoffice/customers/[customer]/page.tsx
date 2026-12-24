@@ -2,7 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Contact } from "lucide-react";
 import { tenantContext } from "@/lib/tenant";
-import { readTenant } from "@/lib/db";
+import { readShared } from "@/lib/db";
 import { UUID } from "@/lib/action";
 import { money } from "@/lib/settings";
 import { clock, fmtDay, fmtQty, reportStart } from "@/lib/report";
@@ -40,7 +40,7 @@ export default async function CustomerHistory({ params, searchParams }: { params
   const ctx = await tenantContext();
   if (!UUID.test(customer)) notFound();
   const shop = ctx.mode === "retail";
-  const d = await readTenant(ctx.tenantId, async (c) => {
+  const d = await readShared(ctx, async (c) => {
     const { l, ok, s } = await reportStart(c, ctx.tenantId, ctx.employeeId);
     const who = (
       await c.query(`select name, phone, email, note, card, points, deleted_at is not null as removed from customers where tenant_id = $1 and id = $2`, [ctx.tenantId, customer])

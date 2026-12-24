@@ -47,7 +47,7 @@ async function guarded(run: () => Promise<Result>): Promise<Result> {
 
 export function serverFor(w: Who, origin: string): McpServer {
   const s = new McpServer({ name: "easypay", version: "1.0.0" }, { capabilities: { tools: {}, resources: {} }, instructions: INSTRUCTIONS });
-  const asShop = <T>(fn: (c: Parameters<Parameters<typeof readTenant>[1]>[0]) => Promise<T>) => readTenant(w.tenantId, fn);
+  const asShop = <T>(fn: (c: Parameters<Parameters<typeof readTenant>[1]>[0]) => Promise<T>) => readTenant(w, fn);
   // every call, logged (0148): which tool, what came of it, how long it took; never a Confirm code
   const reg = ((name: string, config: Parameters<typeof s.registerTool>[1], cb: (args: Record<string, unknown>) => Promise<Result>) =>
     s.registerTool(name, config as never, (async (args: Record<string, unknown>) => {
@@ -61,7 +61,7 @@ export function serverFor(w: Who, origin: string): McpServer {
         const outcome = !r ? "error" : r.isError ? "refused" : text.startsWith("EasyPay needs to know") ? "asked" : "ok";
         const kept = { ...(args ?? {}) };
         if ("code" in kept) kept.code = "…";
-        await withTenant(w.tenantId, (c) =>
+        await withTenant(w, (c) =>
           c.query(`insert into assistant_calls (tenant_id, employee_id, grant_id, tool, args, outcome, said, ms) values ($1,$2,$3,$4,$5,$6,$7,$8)`, [
             w.tenantId, w.employeeId, w.grantId, name, JSON.stringify(kept).slice(0, 2000), outcome, text.slice(0, 500), Date.now() - t0,
           ]),
@@ -264,7 +264,7 @@ export function serverFor(w: Who, origin: string): McpServer {
             .map((t) => `- ${t.name}: ${t.rate_bp / 100}%, ${t.type === "added" ? "added on top" : "in the price"}${t.is_default ? ", the usual one" : ""}, ${t.n} products`).join("\n") || "No taxes.";
           if (what === "discounts") return (await c.query(`select name, type, value, requires_approval from discounts where tenant_id = $1 and deleted_at is null order by name`, [w.tenantId])).rows
             .map((d) => `- ${d.name}: ${d.type === "amount" ? rs(Number(d.value)) : d.value + "%"} off${d.requires_approval ? ", needs a manager" : ""}`).join("\n") || "No discounts.";
-          if (what === "staff") return (await c.query(`select e.name, r.name as role, e.is_active from employees e left join roles r on r.id = e.role_id where e.tenant_id = $1 and e.deleted_at is null order by e.name`, [w.tenantId])).rows
+          if (what === "staff") return (await c.query(`select e.name, r.name as role, e.is_active from employees e left join roles r on r.id = e.role_id where e.tenant_id = $1 and e.deleted_at is null and staff_mine(e.id) order by e.name`, [w.tenantId])).rows
             .map((e) => `- ${e.name}: ${e.role ?? "no role"}${e.is_active ? "" : ", switched off"}`).join("\n");
           return (await c.query(`select i.name, coalesce(v.name, '') as line, p.original_price, p.promo_price from promotions p join items i on i.id = p.item_id left join item_variants v on v.id = p.variant_id where p.tenant_id = $1 and p.status = 'active' and p.deleted_at is null order by i.name limit 100`, [w.tenantId])).rows
             .map((p) => `- ${p.name} ${p.line}: ${rs(Number(p.original_price))} → ${rs(Number(p.promo_price))}`).join("\n") || "No promotion is running.";

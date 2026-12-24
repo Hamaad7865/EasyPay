@@ -74,7 +74,7 @@ export default async function ReceiptDesignPage({ searchParams }: { searchParams
   const ctx = await tenantContext();
   const shop = ctx.mode === "retail";
   const paper: PaperKind = sp.paper === "kitchen" && !shop ? "kitchen" : "receipt";
-  const d = await readTenant(ctx.tenantId, async (c) => {
+  const d = await readTenant(ctx, async (c) => {
     const s = await loadSettings(c, ctx.tenantId);
     const t = (await c.query(`select name, brn, vat_number from tenants where id = $1`, [ctx.tenantId])).rows[0];
     const may = (await c.query(`select has_perm($1, 'settings.device') as ok`, [ctx.employeeId])).rows[0]?.ok as boolean;

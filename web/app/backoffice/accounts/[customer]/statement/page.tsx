@@ -2,7 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { BookUser } from "lucide-react";
 import { tenantContext } from "@/lib/tenant";
-import { readTenant } from "@/lib/db";
+import { readShared } from "@/lib/db";
 import { UUID } from "@/lib/action";
 import { loadSettings, money } from "@/lib/settings";
 import { canView, fmtDay, lists, today } from "@/lib/report";
@@ -20,7 +20,7 @@ export default async function StatementPage({ params, searchParams }: { params: 
   await searchParams;
   const ctx = await tenantContext();
   if (ctx.mode !== "retail" || !UUID.test(customer)) notFound();
-  const d = await readTenant(ctx.tenantId, async (c) => {
+  const d = await readShared(ctx, async (c) => {
     const may = await canView(c, ctx.employeeId);
     const who = (await c.query(`select name, phone, email from customers where tenant_id = $1 and id = $2`, [ctx.tenantId, customer])).rows[0] as
       | { name: string; phone: string | null; email: string | null }

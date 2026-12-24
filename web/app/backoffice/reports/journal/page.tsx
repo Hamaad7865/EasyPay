@@ -36,7 +36,7 @@ export default async function SalesJournal({ searchParams }: { searchParams: Sea
   const sp = await searchParams;
   const ctx = await tenantContext();
   const shop = ctx.mode === "retail";
-  const d = await readTenant(ctx.tenantId, async (c) => {
+  const d = await readTenant(ctx, async (c) => {
     const { l, ok, s } = await reportStart(c, ctx.tenantId, ctx.employeeId);
     const br = (await pickedOf(l.stores))?.id ?? null;
     const t = (await c.query(`select name, plan from tenants where id = $1`, [ctx.tenantId])).rows[0] as { name: string; plan: string | null };

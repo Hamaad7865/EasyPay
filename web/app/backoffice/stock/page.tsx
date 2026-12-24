@@ -63,7 +63,7 @@ export default async function StockPage({ searchParams }: { searchParams: Search
   const ctx = await tenantContext();
   // a shop's stock is a page of its own (Stock on hand); what follows is a restaurant's
   if (ctx.mode === "retail") return <OnHand sp={sp} ctx={ctx} />;
-  const d = await readTenant(ctx.tenantId, async (c) => {
+  const d = await readTenant(ctx, async (c) => {
     const all = await branches(c, ctx.tenantId);
     const picked = await pickedOf(all);
     // one branch: the item's total, as ever. A branch picked of several: its own level. All branches of several:
@@ -75,7 +75,7 @@ export default async function StockPage({ searchParams }: { searchParams: Search
     rows: (
       await c.query(
         `select i.id, i.name, c.name as cat, c.sort_order as cat_order,
-                case when $2::uuid is null then i.stock_qty
+                case when $2::uuid is null then stock_seen(i.tenant_id, i.id, i.stock_qty)
                      else (select coalesce(sum(l.qty), 0) from stock_levels l where l.tenant_id = i.tenant_id and l.item_id = i.id and l.store_id = $2::uuid) end as q,
                 case when $3 then (select json_object_agg(l.store_id, l.q) from (select store_id, sum(qty) as q from stock_levels l
                                      where l.tenant_id = i.tenant_id and l.item_id = i.id group by store_id) l) end as at,

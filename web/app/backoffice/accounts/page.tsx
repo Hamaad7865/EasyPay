@@ -2,7 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { BookUser } from "lucide-react";
 import { tenantContext } from "@/lib/tenant";
-import { readTenant } from "@/lib/db";
+import { readShared } from "@/lib/db";
 import { loadSettings, money } from "@/lib/settings";
 import { canView, clock, fmtDay, lists } from "@/lib/report";
 import { ageSql, FLAG } from "@/lib/accounts";
@@ -40,7 +40,7 @@ export default async function AccountsPage({ searchParams }: { searchParams: Sea
   if (ctx.mode !== "retail") notFound();
   const tab = one(sp.tab) === "exceptions" ? "exceptions" : "owed";
   const q = one(sp.q).trim().slice(0, 60);
-  const d = await readTenant(ctx.tenantId, async (c) => {
+  const d = await readShared(ctx, async (c) => {
     const may = await canView(c, ctx.employeeId);
     const s = await loadSettings(c, ctx.tenantId);
     const paid = (await c.query(`select has_feature($1, 'accounts') as ok`, [ctx.tenantId])).rows[0].ok as boolean;

@@ -1,6 +1,6 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
-import { db, withTenant } from "@/lib/db";
+import { db, everyBranch, withTenant } from "@/lib/db";
 import { hashPin, isPin } from "@/lib/pin";
 import { adminMessage, requirePlatformAdmin } from "@/lib/platform";
 import { loginForRestaurant, passwordProblem, removeLogin } from "@/lib/platform-auth";
@@ -63,7 +63,7 @@ async function createTenant(formData: FormData) {
   let pinSet = false;
   if (pin) {
     try {
-      const set = await withTenant(tenantId, (c) =>
+      const set = await withTenant(everyBranch(tenantId), (c) =>
         c.query(`update employees set pin_hash = $3 where tenant_id = $1 and id = $2 and deleted_at is null`, [tenantId, ownerId, hashPin(pin)]),
       );
       pinSet = set.rowCount === 1;

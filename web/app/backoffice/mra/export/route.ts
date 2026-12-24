@@ -21,7 +21,7 @@ export async function GET(req: Request) {
   if (!onMra(ctx.mra)) return new Response("Not found", { status: 404 });
   const asked = new URL(req.url).searchParams;
   const f = mraFilters((k) => asked.get(k) ?? "");
-  const rows = await readTenant(ctx.tenantId, async (c) => (await c.query(INVOICES_SQL, invoiceParams(ctx.tenantId, f, MOST, false))).rows as MraInvoiceRow[]);
+  const rows = await readTenant(ctx, async (c) => (await c.query(INVOICES_SQL, invoiceParams(ctx.tenantId, f, MOST, false))).rows as MraInvoiceRow[]);
   const lines = [csvLine(["Issued", "Branch", "Till", "Number", "Type", "For", "Amount", "Status", "IRN", "The MRA said", "Warnings"])];
   for (const r of rows) {
     // the branch's own clock, written so a spreadsheet reads it as a date and time

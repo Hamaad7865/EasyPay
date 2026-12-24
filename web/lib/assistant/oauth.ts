@@ -158,12 +158,14 @@ export type Who = {
   tenantName: string;
   mode: Mode;
   suspended: boolean;
+  // the branches this person is limited to, null for every branch (lib/tenant.ts)
+  scope: string[] | null;
 };
 export async function who(bearer: string | null): Promise<Who | null> {
   if (!bearer) return null;
   const r = await db().query(
     `select g.id, g.tenant_id, g.employee_id, e.name as employee_name, t.name as tenant_name, t.business_type, t.plan, t.status,
-            e.deleted_at is null and e.is_active as here, has_perm(e.id, 'assistant.use') as may
+            e.deleted_at is null and e.is_active as here, has_perm(e.id, 'assistant.use') as may, employee_branches(e.id) as scope
        from assistant_grants g
        join employees e on e.id = g.employee_id and e.tenant_id = g.tenant_id
        join tenants t on t.id = g.tenant_id
@@ -186,5 +188,6 @@ export async function who(bearer: string | null): Promise<Who | null> {
     tenantName: g.tenant_name ?? "",
     mode: asMode(g.business_type),
     suspended: g.status !== "active",
+    scope: (g.scope as string[] | null) ?? null,
   };
 }

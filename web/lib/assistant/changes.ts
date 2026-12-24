@@ -1,5 +1,5 @@
 import type { PoolClient } from "pg";
-import { withTenant } from "@/lib/db";
+import { branchRefusal, withTenant } from "@/lib/db";
 import { saveVariantLines } from "@/lib/saves";
 import { random, sha256, type Who } from "./oauth";
 import { branches, lines, linesWhere, pieces, product, rs, sheetOf, spellings, stock, tileOf, type Line, type Product } from "./catalog";
@@ -673,12 +673,21 @@ Object.assign(STEPS, { edit_category: editCategory, edit_product: editProduct, e
 
 const MINUTES = 15;
 
+// Someone who works at some of the branches changes the stock of those, and nothing every branch shares. The database
+// refuses the rest too (0160); said here so that the person is told before a card is drawn.
+function ownBranches(w: Who, kind: string) {
+  if (w.scope && kind !== "change_stock") {
+    throw new No("Every branch shares that, so only a login that works at every branch can change it. The stock of your own branch can be changed here.");
+  }
+}
+
 export async function propose(w: Who, kindName: string, input: Params, asked: string, origin: string): Promise<{ card: PreviewCard; code: string }> {
   const kind = KINDS[kindName];
   if (!kind) throw new No("EasyPay can't make that change.");
   if (w.suspended) throw new No(`${w.tenantName} is suspended, so nothing can be changed. Questions still work.`);
   if (w.mode !== "retail") throw new No("Changes through Claude are for shops for now. Questions work.");
-  return withTenant(w.tenantId, async (c) => {
+  ownBranches(w, kindName);
+  return withTenant(w, async (c) => {
     const x: C = { c, w, t: w.tenantId };
     if (!(await may(x, kind.perm))) throw new No("Your role doesn't allow that change.");
     const planned = await kind.plan(x, input);
@@ -745,13 +754,13 @@ function refusal(e: unknown): Error {
     "pick-variant": "A product with lines is promoted by its lines.",
     "not-active": "That promotion isn't running any more.",
   };
-  return new No(said[m] ?? "That couldn't be done. Nothing was changed.");
+  return new No(branchRefusal(e) ?? said[m] ?? "That couldn't be done. Nothing was changed.");
 }
 
 export async function confirm(w: Who, proposalId: string, code: string | null, viaPage = false): Promise<DoneCard> {
   // suspended between the card and its Confirm: refused here too, not only when the card was drawn
   if (w.suspended) throw new No(`${w.tenantName} is suspended, so nothing can be changed. Questions still work.`);
-  return withTenant(w.tenantId, async (c) => {
+  return withTenant(w, async (c) => {
     const x: C = { c, w, t: w.tenantId };
     const p = (await c.query(`select * from assistant_proposals where tenant_id = $1 and id = $2 for update`, [w.tenantId, proposalId])).rows[0];
     if (!p) throw new No("That change isn't there. Ask for it again.");
@@ -760,6 +769,7 @@ export async function confirm(w: Who, proposalId: string, code: string | null, v
     if (!viaPage && (!code || (await sha256(code)) !== p.code_hash)) throw new No("Only the card's own Confirm button can make this change.");
     if (viaPage && p.employee_id !== w.employeeId) throw new No("Only the person who asked for this change can confirm it.");
     const kind = KINDS[p.kind];
+    ownBranches(w, p.kind);
     if (!(await may(x, kind.perm))) throw new No("Your role doesn't allow that change any more.");
     // nothing it touched moved since the card was drawn
     for (const [k, was] of Object.entries(p.touched as Record<string, string>)) {
@@ -799,5 +809,5 @@ export async function confirm(w: Who, proposalId: string, code: string | null, v
 }
 
 export async function cancel(w: Who, proposalId: string): Promise<void> {
-  await withTenant(w.tenantId, (c) => c.query(`update assistant_proposals set used_at = now() where tenant_id = $1 and id = $2 and used_at is null`, [w.tenantId, proposalId]));
+  await withTenant(w, (c) => c.query(`update assistant_proposals set used_at = now() where tenant_id = $1 and id = $2 and used_at is null`, [w.tenantId, proposalId]));
 }

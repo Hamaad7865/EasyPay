@@ -302,7 +302,9 @@ app.get("/me", async (c) => {
     return res as Response;
   }
   const tenants = await asTenant<{ id: string; name: string }>(auth.tenantId, (q) => q(`select id, name from tenants`).then((r) => r.rows));
-  const stores = await asTenant<{ id: string; name: string; code: string }>(auth.tenantId, (q) => q(`select id, name, code from stores order by name`).then((r) => r.rows));
+  // the branches a till can be set up at with this login: the ones it works at (employee_branches, 0160)
+  const stores = await asTenant<{ id: string; name: string; code: string }>(auth.tenantId, (q) =>
+    q(`select id, name, code from stores where coalesce(id = any(employee_branches($1)), true) order by name`, [auth.employeeId]).then((r) => r.rows));
   return c.json({ tenantId: auth.tenantId, status: auth.status, tenants, stores });
 });
 
@@ -358,6 +360,10 @@ app.post("/devices/register", async (c) => {
   }
   if (await wasRemoved(deviceId)) return c.json(REMOVED, 409);
   try {
+    // someone who works at some of the branches sets up tills at those (0160)
+    const at = await asTenant<{ ok: boolean }>(auth.tenantId, (q) =>
+      q(`select coalesce($2::uuid = any(employee_branches($1)), true) as ok`, [auth.employeeId, storeId]).then((r) => r.rows));
+    if (!at[0]?.ok) return c.json({ error: "This login does not work at that branch, so it cannot set up a till there." }, 403);
     // A till that was deactivated (by its business in the back office, or by
     // the platform admin) stays deactivated: registering again must not
     // quietly bring it back. Its unsynced sales still push.

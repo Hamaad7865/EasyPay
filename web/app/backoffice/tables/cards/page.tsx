@@ -34,7 +34,7 @@ export default async function TableCardsPage({ searchParams }: { searchParams: P
       </div>
     );
   }
-  const data = await readTenant(ctx.tenantId, async (c) => {
+  const data = await readTenant(ctx, async (c) => {
     const stores = (await c.query(`select id, name, guest_id from stores where tenant_id = $1 and deleted_at is null order by created_at`, [ctx.tenantId]))
       .rows as CardStore[];
     const store = stores.find((s) => s.id === sp.store) ?? stores[0] ?? null;

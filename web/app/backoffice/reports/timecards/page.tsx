@@ -50,7 +50,7 @@ const decimal = (min: number) => (min / 60).toFixed(2);
 export default async function TimeCards({ searchParams }: { searchParams: Search }) {
   const sp = await searchParams;
   const ctx = await tenantContext();
-  const d = await readTenant(ctx.tenantId, async (c) => {
+  const d = await readTenant(ctx, async (c) => {
     const { l, ok } = await reportStart(c, ctx.tenantId, ctx.employeeId);
     // a week is the usual question; one day would hide most of it
     const f = filters(sp, l.tz, (await pickedOf(l.stores))?.id ?? null);

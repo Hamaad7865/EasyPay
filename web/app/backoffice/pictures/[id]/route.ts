@@ -13,7 +13,7 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
   const { id } = await params;
   if (!ID.test(id)) return new Response("Not found", { status: 404 });
   const ctx = await tenantContext();
-  const jpeg = await readTenant(ctx.tenantId, async (c) =>
+  const jpeg = await readTenant(ctx, async (c) =>
     ((await c.query(`select jpeg from pictures where tenant_id = $1 and id = $2`, [ctx.tenantId, id])).rows[0]?.jpeg as Buffer | undefined) ?? null,
   );
   if (!jpeg) return new Response("Not found", { status: 404 });

@@ -17,7 +17,7 @@ export default async function FloorPlanPage({
   const sp = await searchParams;
   const ctx = await onlyFor("restaurant");
   const asked = (sp.floor ?? "").trim().slice(0, 30);
-  const data = await readTenant(ctx.tenantId, async (c) => {
+  const data = await readTenant(ctx, async (c) => {
     const stores = await c.query(`select id, name from stores where tenant_id = $1 and deleted_at is null order by created_at`, [ctx.tenantId]);
     const list = stores.rows as { id: string; name: string }[];
     const store = list.find((s) => s.id === sp.store) ?? list[0] ?? null;

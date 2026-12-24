@@ -92,7 +92,7 @@ async function saveChoice(f: FormData) {
 export default async function AddonsPage({ searchParams }: { searchParams: Search }) {
   const sp = await searchParams;
   const ctx = await onlyFor("restaurant");
-  const d = await readTenant(ctx.tenantId, async (c) => ({
+  const d = await readTenant(ctx, async (c) => ({
     settings: await loadSettings(c, ctx.tenantId),
     groups: (
       await c.query(

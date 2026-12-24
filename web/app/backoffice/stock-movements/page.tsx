@@ -22,7 +22,7 @@ export default async function MovementsPage({ searchParams }: { searchParams: Se
   const sp = await searchParams;
   const ctx = await onlyFor("retail");
   const f = moveFilters((k) => one(sp[k]));
-  const d = await readTenant(ctx.tenantId, async (c) => {
+  const d = await readTenant(ctx, async (c) => {
     const all = await branches(c, ctx.tenantId);
     const branch = await pickedOf(all);
     const working = workingBranch(all, branch);
@@ -34,7 +34,7 @@ export default async function MovementsPage({ searchParams }: { searchParams: Se
         [ctx.employeeId],
       ),
       c.query(MOVES_SQL, moveParams(ctx.tenantId, f, MOST + 1, branch?.id ?? null)),
-      c.query(`select id, name from employees where tenant_id = $1 and deleted_at is null order by lower(name)`, [ctx.tenantId]),
+      c.query(`select id, name from employees where tenant_id = $1 and deleted_at is null and staff_mine(id) order by lower(name)`, [ctx.tenantId]),
       c.query(
         `select i.name, v.name as variant
            from items i left join item_variants v on v.tenant_id = i.tenant_id and v.item_id = i.id and v.id = $3::uuid

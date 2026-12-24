@@ -25,7 +25,7 @@ const SQL = `
   -- what is low: as the dashboard counts it with All branches (each branch's own level when there are several)
   lw as (
     select i.name || case when nb.n > 1 then ' at ' || s.name else '' end as name,
-           case when nb.n = 1 then coalesce(i.stock_qty, 0)
+           case when nb.n = 1 then stock_seen(i.tenant_id, i.id, i.stock_qty)
                 else coalesce((select sum(l.qty) from stock_levels l where l.tenant_id = i.tenant_id and l.item_id = i.id and l.store_id = s.id), 0) end as q
       from items i left join categories c on c.tenant_id = i.tenant_id and c.id = i.category_id
       join stores s on s.tenant_id = i.tenant_id and s.deleted_at is null
@@ -69,7 +69,7 @@ const some = (list: string[] | null, n: number) => {
 
 export async function GET() {
   const ctx = await tenantContext();
-  const r = await readTenant(ctx.tenantId, async (c) => (await c.query(SQL, [ctx.tenantId])).rows[0] as Row);
+  const r = await readTenant(ctx, async (c) => (await c.query(SQL, [ctx.tenantId])).rows[0] as Row);
   const shop = ctx.mode === "retail";
   const thing = (n: number, verb: [string, string]) => plural(n, shop ? `product ${verb[0]}` : `item ${verb[0]}`, shop ? `products ${verb[1]}` : `items ${verb[1]}`);
   const out: Alert[] = [];

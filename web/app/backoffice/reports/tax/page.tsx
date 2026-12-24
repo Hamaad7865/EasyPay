@@ -59,7 +59,7 @@ export default async function TaxReport({ searchParams }: { searchParams: Search
   // what a shop calls its prices: it has no menu
   const shop = ctx.mode === "retail";
   const prices = shop ? "Prices" : "Menu prices";
-  const d = await readTenant(ctx.tenantId, async (c) => {
+  const d = await readTenant(ctx, async (c) => {
     const { l, ok, s } = await reportStart(c, ctx.tenantId, ctx.employeeId);
     const f = { ...filters(sp, l.tz, (await pickedOf(l.stores))?.id ?? null), kind: "all" as const };
     if (!ok) return { l, f, ok: false as const };

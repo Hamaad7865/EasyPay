@@ -84,6 +84,9 @@ const STOCK: PermGroup = {
 // holds one keeps it (savedPerms).
 const NOT_A_SHOP = new Set(["sale.void_sent_line", "ticket.reassign", "ticket.split_merge"]);
 
+// the rights the Roles page never offers this kind of business
+export const notOffered = (mode: Mode): string[] => (mode === "retail" ? [...NOT_A_SHOP] : []);
+
 export function permGroups(mode: Mode): PermGroup[] {
   if (mode !== "retail") return GROUPS;
   const said: Record<string, string> = {
@@ -112,6 +115,15 @@ export function permGroups(mode: Mode): PermGroup[] {
     })),
     STOCK,
   ];
+}
+
+// What a new role can start from: a branch's manager, who runs one shop of several. Everything but what every branch
+// shares: the catalog and its prices, invoices, the assistant. (Its tills, printers and staff are the branch's own;
+// the settings behind the same permissions that are the company's are refused by the database, 0160.) A restaurant's
+// stock is under "Edit the menu", so its manager holds that, and the menu itself is refused the same way.
+export function branchManager(mode: Mode): string[] {
+  const not = new Set(["invoices.manage", "assistant.use", ...(mode === "retail" ? ["items.edit"] : [])]);
+  return permGroups(mode).flatMap((g) => g.perms.map(([k]) => k)).filter((k) => !not.has(k));
 }
 
 // What a role holds after its form is saved: the ticks among what the page

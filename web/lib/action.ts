@@ -2,7 +2,7 @@ import { revalidatePath } from "next/cache";
 import { redirect, unstable_rethrow } from "next/navigation";
 import type { PoolClient } from "pg";
 import { requirePerm, type TenantContext } from "@/lib/tenant";
-import { withTenant } from "@/lib/db";
+import { branchRefusal, withTenant } from "@/lib/db";
 
 // What a form's server action does, in one place: check the permission, run
 // the change in the restaurant's own transaction, then go back to the page
@@ -21,13 +21,15 @@ export async function act(
   let ok = "Saved.";
   try {
     const ctx = await requirePerm(perm);
-    ok = (await withTenant(ctx.tenantId, (c) => fn(c, ctx))) ?? ok;
+    ok = (await withTenant(ctx, (c) => fn(c, ctx))) ?? ok;
   } catch (e) {
     unstable_rethrow(e);
     const code = (e as { code?: string }).code;
     const msg =
       e instanceof Refused
         ? e.message
+        : branchRefusal(e)
+          ? branchRefusal(e)!
         : code === "23505"
           ? "That name is already in use."
           : e instanceof Error && e.message.startsWith("Forbidden")

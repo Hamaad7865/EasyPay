@@ -90,6 +90,14 @@ export async function ask(sql: string, params: unknown[] = []) {
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+// Whose transaction it is: the account, and the branches the login is limited
+// to (null is every branch). The signed-in person's context is one of these,
+// so a page passes `ctx`. It is an object and not the account's id so that
+// nobody can leave the branches out without saying so.
+export type Scoped = { tenantId: string; scope: string[] | null };
+// what is not done for a login of the account: EasyPay's own admin area
+export const everyBranch = (tenantId: string): Scoped => ({ tenantId, scope: null });
+
 // A connection held for one transaction, and how it is given back: to the
 // pool on a Node server (dropped instead if it broke), closed on Workers.
 type Held = { client: PoolClient; done: (broken?: boolean) => Promise<void> };
@@ -113,9 +121,16 @@ async function take(): Promise<Held> {
 // and the tenant go in ONE round trip instead of three: they are sent together
 // as plain text, which takes no bind parameters, so the tenant id is written
 // into the statement, and only ever as the uuid it is checked to be.
-async function begin(tenantId: string, readOnly: boolean): Promise<Held> {
+//
+// A login that works at some of the account's branches carries them here
+// (migration 0160). A page that reads is told which rows there are to see; a
+// change is told which it may touch. Not both on both: the stock engine reads
+// every branch to keep a product's total right.
+async function begin({ tenantId, scope }: Scoped, readOnly: boolean): Promise<Held> {
   if (!UUID.test(tenantId)) throw new Error("Not a tenant id.");
-  const opening = `BEGIN${readOnly ? " READ ONLY" : ""}; SET LOCAL ROLE app_user; SELECT set_config('app.tenant_id', '${tenantId}', true)`;
+  if (scope && !scope.every((id) => UUID.test(id))) throw new Error("Not a branch id.");
+  const limit = scope ? `, set_config('${readOnly ? "app.read_branches" : "app.write_branches"}', '{${scope.join(",")}}', true)` : "";
+  const opening = `BEGIN${readOnly ? " READ ONLY" : ""}; SET LOCAL ROLE app_user; SELECT set_config('app.tenant_id', '${tenantId}', true)${limit}`;
   for (let attempt = 0; ; attempt++) {
     const held = await take();
     try {
@@ -152,20 +167,20 @@ async function note(client: PoolClient, tenantId: string): Promise<void> {
 }
 
 // Tenant-stamped transaction: least-privilege role + GUC (spec 4.2.3).
-// Callers pass tenantId from the session lookup, never from the client.
+// Callers pass the context from the session lookup, never from the client.
 // One explicit transaction: SET LOCAL only lives inside a txn block, and a
 // throw in fn rolls everything back. SET LOCAL ROLE needs no RESET.
 // This is the one for anything that WRITES: it waits for the COMMIT, so
 // "saved" is only said once it is.
 export async function withTenant<T>(
-  tenantId: string,
+  whose: Scoped,
   fn: (c: PoolClient) => Promise<T>,
 ): Promise<T> {
-  const held = await begin(tenantId, false);
+  const held = await begin(whose, false);
   try {
     const out = await fn(held.client);
     await held.client.query("COMMIT");
-    await note(held.client, tenantId);
+    await note(held.client, whose.tenantId);
     await held.done();
     return out;
   } catch (e) {
@@ -186,14 +201,14 @@ export async function withTenant<T>(
 // On Workers nothing may be left running once the answer has gone out, so
 // the close is waited for there.
 export async function readTenant<T>(
-  tenantId: string,
+  whose: Scoped,
   fn: (c: PoolClient) => Promise<T>,
 ): Promise<T> {
-  const held = await begin(tenantId, true);
+  const held = await begin(whose, true);
   const end = (how: "COMMIT" | "ROLLBACK") =>
     held.client
       .query(how)
-      .then(() => note(held.client, tenantId))
+      .then(() => note(held.client, whose.tenantId))
       .then(
         () => held.done(),
         () => held.done(true),
@@ -208,4 +223,18 @@ export async function readTenant<T>(
     if (onWorkers) await closing;
     throw e;
   }
+}
+
+// A page about what the whole company shares: a customer's account, deposits
+// and credit notes add up over every branch, so a limited login reads them
+// whole. Only for those pages, and never beside another branch's sales.
+export const readShared = <T>(whose: Scoped, fn: (c: PoolClient) => Promise<T>): Promise<T> => readTenant(everyBranch(whose.tenantId), fn);
+
+// What the database says when a limited login reaches past its branches
+// (migration 0160), in the words the person reads; null for anything else.
+export function branchRefusal(e: unknown): string | null {
+  const said = e instanceof Error ? e.message : "";
+  if (said === "company-only") return "Every branch shares this. Only a login that works at every branch can change it. Nothing was changed.";
+  if (said === "other-branch") return "That belongs to a branch you do not work at. Nothing was changed.";
+  return null;
 }

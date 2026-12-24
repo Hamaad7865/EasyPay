@@ -2402,3 +2402,13 @@ html:has(.import-dialog[open]) { overflow: hidden; }
 .peek-wait { padding: 18px 26px; border-radius: var(--radius); background: var(--surface); border: 1px solid var(--line); color: var(--ink2); box-shadow: var(--shadow-sm); }
 .peek-cap { padding: 5px 14px; border-radius: 999px; background: var(--surface); border: 1px solid var(--line-strong); color: var(--ink2); font-size: 12.5px; box-shadow: var(--shadow-sm); white-space: nowrap; }
 .peek-cap strong { color: var(--ink); }
+
+/* each branch's figure for one line of stock, when there are too many branches for columns (stock/per-branch.tsx) */
+.per-branch { list-style: none; margin: 0 0 14px; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 6px; }
+.per-branch li { display: flex; justify-content: space-between; gap: 10px; padding: 6px 10px; border-radius: 8px; background: var(--well); font-size: 13px; }
+.per-branch li.low { background: var(--amber-bg); color: var(--amber); }
+.per-branch li strong { font-variant-numeric: tabular-nums; }
+
+/* a branch's sales beside the best branch's (branches/page.tsx) */
+.branch-bar { display: block; width: 120px; height: 4px; margin-top: 6px; border-radius: 2px; background: var(--well); overflow: hidden; }
+.branch-bar i { display: block; height: 100%; border-radius: 2px; background: var(--accent); }

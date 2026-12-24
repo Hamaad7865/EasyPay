@@ -126,7 +126,7 @@ const NOW = `
   -- branch's own level, the picked one's or every one's, named by its branch with All branches
   lw as (
     select i.name || case when $3::uuid is null and nb.n > 1 then ' at ' || s.name else '' end as name,
-           case when nb.n = 1 then coalesce(i.stock_qty, 0)
+           case when nb.n = 1 then stock_seen(i.tenant_id, i.id, i.stock_qty)
                 else coalesce((select sum(l.qty) from stock_levels l where l.tenant_id = i.tenant_id and l.item_id = i.id and l.store_id = s.id), 0) end as q
       from items i left join categories c on c.tenant_id = i.tenant_id and c.id = i.category_id
       join stores s on s.tenant_id = i.tenant_id and s.deleted_at is null and ($3::uuid is null or s.id = $3::uuid)
@@ -134,7 +134,7 @@ const NOW = `
      where i.tenant_id = $1 and i.deleted_at is null and (i.track_stock or coalesce(c.is_stock, false))
   ),
   st as (
-    select i.name, i.is_available, coalesce(i.stock_qty, 0) as q, (i.track_stock or coalesce(c.is_stock, false)) as tracked,
+    select i.name, i.is_available, stock_seen(i.tenant_id, i.id, i.stock_qty) as q, (i.track_stock or coalesce(c.is_stock, false)) as tracked,
            exists (select 1 from item_taxes it where it.tenant_id = i.tenant_id and it.item_id = i.id and it.deleted_at is null) as taxed
       from items i left join categories c on c.tenant_id = i.tenant_id and c.id = i.category_id
      where i.tenant_id = $1 and i.deleted_at is null
@@ -428,7 +428,7 @@ export default async function BackofficeHome({
   // the branch this browser picked: read against the account's branches only when there is one, so the page
   // with nothing picked still asks the database once
   const want = await wanted();
-  const data = await readTenant(ctx.tenantId, async (c) => {
+  const data = await readTenant(ctx, async (c) => {
     const br = want ? ((await pickedOf(await branches(c, ctx.tenantId)))?.id ?? null) : null;
     const range = (d: { from: string; to: string; prevFrom: string; prevTo: string }) =>
       Promise.all([

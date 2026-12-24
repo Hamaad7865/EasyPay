@@ -20,7 +20,7 @@ type DayRow = { day: string; amount: number };
 export default async function SalesPatterns({ searchParams }: { searchParams: Search }) {
   const sp = await searchParams;
   const ctx = await tenantContext();
-  const d = await readTenant(ctx.tenantId, async (c) => {
+  const d = await readTenant(ctx, async (c) => {
     // the time zone, the right to see reports and the settings, in one trip
     const b = await basics(c, ctx.tenantId, ctx.employeeId);
     const p = period(sp, b.tz);

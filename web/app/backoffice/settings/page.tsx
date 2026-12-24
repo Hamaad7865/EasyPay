@@ -215,7 +215,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Sea
   // a shop has no order types: its address for that tab shows General
   // nor a restaurant barcodes of its own
   const tab = one(sp.tab) === "payments" ? "payments" : one(sp.tab) === "orders" && !shop ? "orders" : one(sp.tab) === "barcodes" && shop ? "barcodes" : "general";
-  const data = await readTenant(ctx.tenantId, async (c) => ({
+  const data = await readTenant(ctx, async (c) => ({
     settings: await loadSettings(c, ctx.tenantId),
     // a shop's deposits are an extra (0113): premium and trial carry them, else /admin switches them on
     depositsPaid: shop ? ((await c.query(`select has_feature($1, 'deposits') as ok`, [ctx.tenantId])).rows[0].ok as boolean) : false,

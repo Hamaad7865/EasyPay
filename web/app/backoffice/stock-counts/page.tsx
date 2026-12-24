@@ -27,7 +27,7 @@ async function newCount(f: FormData) {
     const kind = cut < 0 ? what : what.slice(0, cut);
     const rest = cut < 0 ? "" : what.slice(cut + 1);
     const scope = (kind === "category" || kind === "supplier") && UUID.test(rest) ? rest : null;
-    const made = await withTenant(ctx.tenantId, async (c) => {
+    const made = await withTenant(ctx, async (c) => {
       // a count is of one branch's shelves (multi-branch): the one picked, or the one chosen here
       const store = await formBranch(c, ctx.tenantId, f.get("store"));
       if (!store) throw new Error("pick-branch");
@@ -55,7 +55,7 @@ type Row = { id: string; number: string; title: string; status: CountStatus; day
 export default async function CountsPage({ searchParams }: { searchParams: Search }) {
   const sp = await searchParams;
   const ctx = await onlyFor("retail");
-  const d = await readTenant(ctx.tenantId, async (c) => {
+  const d = await readTenant(ctx, async (c) => {
     const all = await branches(c, ctx.tenantId);
     const picked = await pickedOf(all);
     const working = workingBranch(all, picked);

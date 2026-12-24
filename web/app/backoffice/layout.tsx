@@ -1,4 +1,4 @@
-import { AS_COOKIE, AS_PATH, isSuspended, tenantContext } from "@/lib/tenant";
+import { AS_COOKIE, AS_PATH, isLimited, isSuspended, tenantContext } from "@/lib/tenant";
 import { auth } from "@/lib/auth/server";
 import { redirect } from "next/navigation";
 import { cookies } from "next/headers";
@@ -29,6 +29,9 @@ export default async function BackofficeLayout({ children }: { children: React.R
     (await cookies()).set(AS_COOKIE, "", { httpOnly: true, sameSite: "lax", secure: process.env.NODE_ENV === "production", path: AS_PATH, maxAge: 0 });
     redirect(`/admin/tenants/${client}`);
   }
+  // someone who works at some of the branches is told which, wherever they are: "Manager, Curepipe"
+  const at = ctx.scopeNames ?? [];
+  const roleAt = isLimited(ctx) ? [ctx.role, at.length === 0 ? "no branch" : at.length > 2 ? `${at.length} branches` : at.join(" and ")].filter(Boolean).join(", ") : ctx.role;
   // how the menu was left in this browser, known before the page is drawn
   const jar = await cookies();
   const groups = jar.get("bo-groups")?.value;
@@ -39,6 +42,7 @@ export default async function BackofficeLayout({ children }: { children: React.R
         premium={ctx.premium}
         mra={onMra(ctx.mra)}
         many={Boolean(ctx.branches)}
+        limited={isLimited(ctx)}
         drawn={Date.now()}
         folded={jar.get("bo-menu")?.value === "closed"}
         look={themeOf(jar.get(THEME_COOKIE)?.value)}
@@ -47,7 +51,7 @@ export default async function BackofficeLayout({ children }: { children: React.R
         // the start of the restaurant's id: what to quote to EasyPay support
         id={ctx.tenantId.slice(0, 8).toUpperCase()}
         employee={ctx.admin ? "EasyPay admin" : ctx.employeeName}
-        role={ctx.admin ? `for ${ctx.employeeName ?? "the owner"}` : ctx.role}
+        role={ctx.admin ? `for ${ctx.employeeName ?? "the owner"}` : roleAt}
         signOut={signOut}
       />
       <div className="bo-body">
@@ -56,11 +60,12 @@ export default async function BackofficeLayout({ children }: { children: React.R
           premium={ctx.premium}
           mra={onMra(ctx.mra)}
           many={Boolean(ctx.branches)}
+          limited={isLimited(ctx)}
           drawn={Date.now()}
           restaurant={ctx.tenantName ?? words(ctx.mode).Place}
           id={ctx.tenantId.slice(0, 8).toUpperCase()}
           employee={ctx.admin ? "EasyPay admin" : ctx.employeeName}
-          role={ctx.admin ? `for ${ctx.employeeName ?? "the owner"}` : ctx.role}
+          role={ctx.admin ? `for ${ctx.employeeName ?? "the owner"}` : roleAt}
           signOut={signOut}
           // the tour offers itself once to an owner new to this browser, never to EasyPay setting a client up
           tourDue={!ctx.admin && !jar.get("bo-tour")}
@@ -86,7 +91,7 @@ export default async function BackofficeLayout({ children }: { children: React.R
               here. Contact EasyPay to reactivate.
             </div>
           )}
-          <Over mode={ctx.mode} premium={ctx.premium} mra={onMra(ctx.mra)} many={Boolean(ctx.branches)} />
+          <Over mode={ctx.mode} premium={ctx.premium} mra={onMra(ctx.mra)} many={Boolean(ctx.branches)} limited={isLimited(ctx)} />
           {children}
         </main>
         <PhoneTables />

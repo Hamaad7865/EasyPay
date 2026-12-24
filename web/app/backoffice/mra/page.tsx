@@ -26,7 +26,7 @@ export default async function MraPage({ searchParams }: { searchParams: Search }
   const ctx = await tenantContext();
   if (!onMra(ctx.mra)) notFound();
   const f = mraFilters((k) => one(sp[k]));
-  const d = await readTenant(ctx.tenantId, async (c) => {
+  const d = await readTenant(ctx, async (c) => {
     const b = await basics(c, ctx.tenantId, ctx.employeeId);
     if (!b.ok) return { ok: false as const };
     const [tills, invoices] = await Promise.all([c.query(TILLS_SQL, [ctx.tenantId]), c.query(INVOICES_SQL, invoiceParams(ctx.tenantId, f, MOST + 1, true))]);

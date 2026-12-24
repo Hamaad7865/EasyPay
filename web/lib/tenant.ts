@@ -27,7 +27,16 @@ export type TenantContext = {
   admin: boolean;
   // two or more branches: the menu has the pages that only mean something then (Transfers; multi-branch)
   branches?: boolean;
+  // the branches this login is limited to, or null for every branch (employee_branches, 0160): it works at some of
+  // the account's and not all. Every page and every change is held to them in the database (lib/db.ts).
+  scope: string[] | null;
+  // what those branches are called, for the shell
+  scopeNames?: string[];
 };
+
+// A login that sees its own branches only. What the company shares (products, prices, settings) it can look at and
+// not change, and the menu leaves out the pages that are only about that.
+export const isLimited = (ctx: { scope: string[] | null }) => ctx.scope !== null;
 
 export const isSuspended = (ctx: TenantContext) => ctx.status !== "active";
 
@@ -93,6 +102,8 @@ export async function adminInside(userId: string, tenantId: string): Promise<Ten
     tenantName: (row.tenant_name as string | null) ?? null,
     employeeName: (row.employee_name as string | null) ?? null,
     admin: true,
+    // it stands in for the owner, who holds everything
+    scope: null,
   };
 }
 
@@ -119,7 +130,9 @@ export const tenantContext = cache(async (): Promise<TenantContext> => {
   const found = await ask(
     `select e.id, e.tenant_id, e.name as employee_name, r.name as role, t.status, t.status_reason, t.name as tenant_name, t.business_type, t.plan, t.mra,
             has_perm(e.id, 'backoffice.access') as may_enter,
-            (select count(*) from stores s where s.tenant_id = t.id and s.deleted_at is null) > 1 as branches
+            (select count(*) from stores s where s.tenant_id = t.id and s.deleted_at is null) > 1 as branches,
+            employee_branches(e.id) as scope,
+            array(select s.name from stores s where s.tenant_id = e.tenant_id and s.id = any(employee_branches(e.id)) order by s.created_at, s.id) as scope_names
        from employees e
        join tenants t on t.id = e.tenant_id
        left join roles r on r.id = e.role_id
@@ -143,6 +156,8 @@ export const tenantContext = cache(async (): Promise<TenantContext> => {
     employeeName: (row.employee_name as string | null) ?? null,
     admin: false,
     branches: Boolean(row.branches),
+    scope: (row.scope as string[] | null) ?? null,
+    scopeNames: (row.scope_names as string[] | null) ?? [],
   };
 });
 

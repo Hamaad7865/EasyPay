@@ -1,5 +1,5 @@
 import { redirect } from "next/navigation";
-import { tenantContext } from "@/lib/tenant";
+import { isLimited, tenantContext } from "@/lib/tenant";
 import { readTenant } from "@/lib/db";
 import { act, backTo, on, Refused, text, UUID, uuid } from "@/lib/action";
 import { parseRs } from "@/lib/money";
@@ -201,7 +201,7 @@ export default async function ItemsPage({ searchParams }: { searchParams: Search
   // Every item comes down once, with what its panel needs, and so do the
   // choices the panel offers: the table finds, filters and sorts in the
   // browser, and the panel opens without asking the server for anything.
-  const d = await readTenant(ctx.tenantId, async (c) => ({
+  const d = await readTenant(ctx, async (c) => ({
     // the settings and the three lists in one trip
     menu: (
       await c.query(
@@ -223,13 +223,13 @@ export default async function ItemsPage({ searchParams }: { searchParams: Search
                 (select string_agg(concat_ws(' ', v.sku, v.barcode), ' ') from item_variants v
                   where v.tenant_id = i.tenant_id and v.item_id = i.id and v.deleted_at is null) as variant_codes,
                 case when cp.id is null then c.name else cp.name || ' › ' || c.name end as cat_name, c.color as cat_color, coalesce(cp.sort_order, c.sort_order) as cat_order,
-                (i.track_stock or coalesce(c.is_stock, false)) as tracked, coalesce(i.stock_qty, 0) as stock_qty,
+                (i.track_stock or coalesce(c.is_stock, false)) as tracked, stock_seen(i.tenant_id, i.id, i.stock_qty) as stock_qty,
                 (select string_agg(t.name, ', ') from item_taxes it join taxes t on t.tenant_id = it.tenant_id and t.id = it.tax_id
                   where it.tenant_id = i.tenant_id and it.item_id = i.id and it.deleted_at is null) as tax,
                 (select it.tax_id from item_taxes it where it.tenant_id = i.tenant_id and it.item_id = i.id and it.deleted_at is null limit 1) as tax_id,
                 array(select g.group_id from item_modifier_groups g where g.tenant_id = i.tenant_id and g.item_id = i.id and g.deleted_at is null) as group_ids,
                 i.parts,
-                (select (min(floor(greatest(coalesce(p.stock_qty, 0), 0)::numeric / (e->>'qty')::numeric)) * 1000)::bigint
+                (select (min(floor(greatest(stock_seen(p.tenant_id, p.id, p.stock_qty), 0)::numeric / (e->>'qty')::numeric)) * 1000)::bigint
                    from jsonb_array_elements(i.parts) e
                    join items p on p.tenant_id = i.tenant_id and p.id = (e->>'item_id')::uuid
                    left join categories pc on pc.tenant_id = p.tenant_id and pc.id = p.category_id
@@ -309,6 +309,11 @@ export default async function ItemsPage({ searchParams }: { searchParams: Search
             : "What the till sells. Find an item, change its price or take it off sale in the list; tap its name for the rest: its tax, add-ons, category and barcode."
         }
       />
+      {isLimited(ctx) && (
+        <p className="note">
+          Every branch shares {ctx.mode === "retail" ? "the products" : "the menu"} and the prices, so they are changed by someone who works at every branch. The stock here is {(ctx.scopeNames ?? []).length > 1 ? "your branches'" : "your own branch's"}.
+        </p>
+      )}
       {/* a save the panel was refused says why in the panel, which is open again */}
       {!(one(sp.err) && (start.edit === "new" || items.some((i) => i.id === start.edit))) && <Flash sp={sp} />}
       {d.noSku > 0 && (

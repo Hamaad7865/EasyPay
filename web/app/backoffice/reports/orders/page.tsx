@@ -14,7 +14,7 @@ const LIMIT = 300;
 export default async function OrderDetails({ searchParams }: { searchParams: Search }) {
   const sp = await searchParams;
   const ctx = await tenantContext();
-  const d = await readTenant(ctx.tenantId, async (c) => {
+  const d = await readTenant(ctx, async (c) => {
     const { l, ok, s } = await reportStart(c, ctx.tenantId, ctx.employeeId);
     const f = filters(sp, l.tz, (await pickedOf(l.stores))?.id ?? null);
     if (!ok) return { l, f, ok: false as const };

@@ -1,8 +1,8 @@
 import Link from "next/link";
-import { tenantContext } from "@/lib/tenant";
+import { isLimited, tenantContext } from "@/lib/tenant";
 import { readTenant } from "@/lib/db";
 import { act, Refused, text, uuid } from "@/lib/action";
-import { permGroups, savedPerms } from "@/lib/perms";
+import { branchManager, permGroups, savedPerms } from "@/lib/perms";
 import { Card, Flash, PageHead, type Search } from "../ui";
 import { Submit } from "../busy";
 
@@ -13,8 +13,16 @@ async function addRole(f: FormData) {
   await act("employees.edit", PATH, async (c, ctx) => {
     const name = text(f, "name", 30);
     if (!name) throw new Refused("Give the role a name.");
-    await c.query(`insert into roles (tenant_id, name, permissions) values ($1, $2, '["sale.create"]'::jsonb)`, [ctx.tenantId, name]);
-    return `${name} added. Tick what it may do.`;
+    const like = text(f, "like", 40);
+    let perms = ["sale.create"];
+    if (like === "manager") perms = branchManager(ctx.mode);
+    else if (like) {
+      const r = await c.query(`select permissions from roles where tenant_id = $1 and id::text = $2 and deleted_at is null and not permissions ? '*'`, [ctx.tenantId, like]);
+      if (r.rowCount !== 1) throw new Refused("The role to start from is no longer there. Reload the page.");
+      perms = r.rows[0].permissions as string[];
+    }
+    await c.query(`insert into roles (tenant_id, name, permissions) values ($1, $2, $3::jsonb)`, [ctx.tenantId, name, JSON.stringify(perms)]);
+    return like ? `${name} added. Look over what it may do.` : `${name} added. Tick what it may do.`;
   });
 }
 
@@ -45,7 +53,7 @@ type Role = { id: string; name: string; permissions: string[]; staff: number };
 export default async function RolesPage({ searchParams }: { searchParams: Search }) {
   const sp = await searchParams;
   const ctx = await tenantContext();
-  const roles = await readTenant(ctx.tenantId, (c) =>
+  const roles = await readTenant(ctx, (c) =>
     c
       .query(
         `select r.id, r.name, r.permissions,
@@ -56,6 +64,7 @@ export default async function RolesPage({ searchParams }: { searchParams: Search
       .then((r) => r.rows as Role[]),
   );
   const groups = permGroups(ctx.mode);
+  const limited = isLimited(ctx);
   const known = new Set(groups.flatMap((g) => g.perms.map(([k]) => k)));
   return (
     <div>
@@ -63,12 +72,19 @@ export default async function RolesPage({ searchParams }: { searchParams: Search
         <Link href="/backoffice/staff" className="btn-quiet">Staff</Link>
       </PageHead>
       <Flash sp={sp} />
+      {limited ? <p className="note">Every branch shares the roles, so they are changed by someone who works at every branch.</p> : (
       <Card title="Add a role">
         <form action={addRole} className="bo-toolbar" style={{ margin: 0 }}>
           <input name="name" placeholder="Name, for example Supervisor" required maxLength={30} style={{ minWidth: 260 }} />
+          <select name="like" defaultValue="" aria-label="Start from">
+            <option value="">Start with nothing ticked but selling</option>
+            <option value="manager">Start as a branch manager</option>
+            {roles.filter((r) => !r.permissions.includes("*")).map((r) => <option key={r.id} value={r.id}>Start as {r.name}</option>)}
+          </select>
           <Submit>Add role</Submit>
         </form>
       </Card>
+      )}
       {roles.map((r) => {
         const all = r.permissions.includes("*");
         return (
@@ -104,10 +120,10 @@ export default async function RolesPage({ searchParams }: { searchParams: Search
                     ))}
                   </div>
                 </div>
-                <div className="card-foot">
+                {!limited && <div className="card-foot">
                   <Submit name="remove" value="1" className="btn-danger" formNoValidate>Remove role</Submit>
                   <Submit>Save role</Submit>
-                </div>
+                </div>}
               </form>
             )}
           </details>

@@ -25,7 +25,7 @@ import { CloseDayKey } from "./ask";
 export default async function PointOfSale({ searchParams }: { searchParams: Search }) {
   const sp = await searchParams;
   const ctx = await tenantContext();
-  const d = await readTenant(ctx.tenantId, async (c) => {
+  const d = await readTenant(ctx, async (c) => {
     const b = await basics(c, ctx.tenantId, ctx.employeeId);
     const [tills, ups, may, waiting] = await Promise.all([
       c.query(TILLS, [ctx.tenantId, today(b.tz)]),

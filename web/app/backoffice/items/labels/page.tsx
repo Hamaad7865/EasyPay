@@ -36,12 +36,12 @@ type Row = { product: string; variant: string | null; name: string; variant_name
 export default async function LabelsPage({ searchParams }: { searchParams: Search }) {
   const sp = await searchParams;
   const ctx = await onlyFor("retail");
-  const d = await readTenant(ctx.tenantId, async (c) => ({
+  const d = await readTenant(ctx, async (c) => ({
     s: await loadSettings(c, ctx.tenantId),
     rows: (
       await c.query(
         `select i.id as product, null::uuid as variant, i.name, null::text as variant_name, i.price, i.barcode,
-                coalesce(i.stock_qty, 0)::int as qty
+                stock_seen(i.tenant_id, i.id, i.stock_qty)::int as qty
            from items i
           where i.tenant_id = $1 and i.deleted_at is null
             and not exists (select 1 from item_variants v where v.tenant_id = i.tenant_id and v.item_id = i.id and v.deleted_at is null)

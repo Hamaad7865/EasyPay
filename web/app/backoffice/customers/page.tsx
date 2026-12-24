@@ -1,7 +1,7 @@
 import { Contact } from "lucide-react";
 import { stillOpen, toPaySql } from "@/lib/deposits";
 import { tenantContext } from "@/lib/tenant";
-import { readTenant } from "@/lib/db";
+import { readShared } from "@/lib/db";
 import { act, backTo, Refused, text, uuid } from "@/lib/action";
 import { loadSettings, money } from "@/lib/settings";
 import { Card, Empty, Flash, PageHead, type Search, startKey, startOf } from "../ui";
@@ -79,7 +79,7 @@ const MOST = 5000;
 export default async function CustomersPage({ searchParams }: { searchParams: Search }) {
   const sp = await searchParams;
   const ctx = await tenantContext();
-  const d = await readTenant(ctx.tenantId, async (c) => {
+  const d = await readShared(ctx, async (c) => {
     const s = await loadSettings(c, ctx.tenantId);
     // a customer's points history (0128) only where points are kept or were
     const loyal = s.loyalty === "on" || (await c.query(`select 1 from receipts where tenant_id = $1 and customer_id is not null limit 1`, [ctx.tenantId])).rowCount! > 0;

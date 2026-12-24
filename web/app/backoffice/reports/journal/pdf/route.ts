@@ -25,7 +25,7 @@ export async function GET(req: Request) {
   }
   const sp = Object.fromEntries(new URL(req.url).searchParams);
   const shop = ctx.mode === "retail";
-  const got = await readTenant(ctx.tenantId, async (c) => {
+  const got = await readTenant(ctx, async (c) => {
     const { l, ok, s } = await reportStart(c, ctx.tenantId, ctx.employeeId);
     const t = (await c.query(`select name, plan from tenants where id = $1`, [ctx.tenantId])).rows[0] as { name: string; plan: string | null };
     if (!ok || !hasPremium(t.plan)) return null;

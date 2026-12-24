@@ -39,7 +39,7 @@ export default async function InvoicePrint({ params, searchParams }: { params: P
   await searchParams;
   const ctx = await tenantContext();
   if (!UUID.test(id)) notFound();
-  const d = await readTenant(ctx.tenantId, async (c) => {
+  const d = await readTenant(ctx, async (c) => {
     const may = (await c.query(`select has_perm($1, 'invoices.manage') or has_perm($1, 'reports.view') as ok`, [ctx.employeeId])).rows[0].ok as boolean;
     if (!may) return null;
     const inv = await loadInvoice(c, ctx.tenantId, id);

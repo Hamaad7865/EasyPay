@@ -14,7 +14,7 @@ export async function GET(request: Request) {
   const id = new URL(request.url).searchParams.get("id") ?? "";
   if (!UUID.test(id)) return Response.json({ changes: [] });
   const ctx = await tenantContext();
-  const changes = await readTenant(ctx.tenantId, async (c): Promise<PriceChange[]> => {
+  const changes = await readTenant(ctx, async (c): Promise<PriceChange[]> => {
     const s = await loadSettings(c, ctx.tenantId);
     const r = await c.query(
       `select pc.old_price, pc.new_price, pc.created_at, pc.source, e.name as who, a.name as approver,

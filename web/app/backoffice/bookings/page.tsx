@@ -91,7 +91,7 @@ export default async function BookingsPage({ searchParams }: { searchParams: Sea
     );
   }
   const show = one(sp.show) === "past" ? "past" : "coming";
-  const d = await readTenant(ctx.tenantId, async (c) => ({
+  const d = await readTenant(ctx, async (c) => ({
     stores: (await c.query(`select id, name, to_char(now() at time zone timezone, 'YYYY-MM-DD') as today from stores where tenant_id = $1 and deleted_at is null order by created_at`, [ctx.tenantId]))
       .rows as { id: string; name: string; today: string }[],
     tables: (await c.query(`select id, store_id, name, area, seats from tables where tenant_id = $1 and deleted_at is null order by area, sort_order, name`, [ctx.tenantId]))

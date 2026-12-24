@@ -6,7 +6,7 @@ import { Chev } from "../../../backoffice/table-kit";
 import { ConfirmSubmit } from "../../confirm";
 import { Password, Pin } from "../../password";
 
-export type Login = { id: string; name: string; role: string | null; is_active: boolean; email: string | null; has_pin: boolean };
+export type Login = { id: string; name: string; role: string | null; is_active: boolean; email: string | null; has_pin: boolean; stores: string[] | null };
 type Action = (f: FormData) => Promise<void>;
 
 // A restaurant's logins as the back office shows a list: a line opens on what
@@ -15,16 +15,23 @@ type Action = (f: FormData) => Promise<void>;
 export function LoginsTable({
   tenant,
   logins,
+  stores,
+  setBranches,
   setPassword,
   setPin,
   setActive,
 }: {
   tenant: string;
   logins: Login[];
+  // the client's stores; with two or more, each login says where it works (0160)
+  stores: { id: string; name: string }[];
+  setBranches: Action;
   setPassword: Action;
   setPin: Action;
   setActive: Action;
 }) {
+  const many = stores.length > 1;
+  const at = (l: Login) => (l.stores === null ? "Every store" : l.stores.length > 2 ? `${l.stores.length} stores` : stores.filter((s) => l.stores!.includes(s.id)).map((s) => s.name).join(", ") || "None");
   const [open, setOpen] = useState<string | null>(null);
   const toggle = (id: string) => setOpen((was) => (was === id ? null : id));
   return (
@@ -36,6 +43,7 @@ export function LoginsTable({
             <th>Name</th>
             <th>Email</th>
             <th>Role</th>
+            {many && <th>Works at</th>}
             <th>Till PIN</th>
             <th>Access</th>
           </tr>
@@ -43,7 +51,7 @@ export function LoginsTable({
         <tbody>
           {logins.length === 0 && (
             <tr>
-              <td colSpan={6} className="muted">
+              <td colSpan={many ? 7 : 6} className="muted">
                 Nobody can sign in for this client yet. Create a login above.
               </td>
             </tr>
@@ -58,6 +66,7 @@ export function LoginsTable({
                 <td className="strong">{l.name}</td>
                 <td>{l.email ?? <span className="flag">Login missing</span>}</td>
                 <td>{l.role ?? <span className="muted">None</span>}</td>
+                {many && <td>{at(l)}</td>}
                 <td>{l.has_pin ? "Set" : <span className="muted">None</span>}</td>
                 <td>
                   <span className={l.is_active ? "badge green" : "badge"}>{l.is_active ? "On" : "Off"}</span>
@@ -65,7 +74,7 @@ export function LoginsTable({
               </tr>,
               on && (
                 <tr key={l.id + "-open"} className="open-body">
-                  <td colSpan={6}>
+                  <td colSpan={many ? 7 : 6}>
                     <div className="open-panel">
                       <form action={setPassword} className="open-form">
                         <input type="hidden" name="tenant" value={tenant} />
@@ -80,6 +89,19 @@ export function LoginsTable({
                         <Submit className="btn-sm">Set PIN</Submit>
                         <span className="muted">What {l.name} types to open the till.</span>
                       </form>
+                      {many && l.role !== "Owner" && (
+                        <form action={setBranches} className="open-form">
+                          <input type="hidden" name="tenant" value={tenant} />
+                          <input type="hidden" name="employee" value={l.id} />
+                          <span className="muted">Works at (none ticked is every store). It sees the sales, stock and tills of these only.</span>
+                          <span style={{ display: "flex", flexWrap: "wrap", gap: "4px 16px" }}>
+                            {stores.map((s) => (
+                              <label key={s.id} className="check"><input type="checkbox" name="store" value={s.id} defaultChecked={l.stores?.includes(s.id) ?? false} />{s.name}</label>
+                            ))}
+                          </span>
+                          <Submit className="btn-sm">Save stores</Submit>
+                        </form>
+                      )}
                       <form action={setActive} className="open-remove">
                         <input type="hidden" name="tenant" value={tenant} />
                         <input type="hidden" name="employee" value={l.id} />

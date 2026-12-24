@@ -21,18 +21,21 @@ const SQL = `
          (select count(*)::int from discounts where tenant_id = $1 and deleted_at is null) as discounts,
          (select count(*)::int from suppliers where tenant_id = $1 and deleted_at is null) as suppliers,
          -- a shop's slow movers (0110), at the shop's own threshold: what there is to act on
-         (select count_slow_movers($1, coalesce((select (data->>'slowMoverDays')::int from pos_settings where tenant_id = $1 and deleted_at is null), 30))) as slow,
+         (select case when branch_read() is null then count_slow_movers($1, coalesce((select (data->>'slowMoverDays')::int from pos_settings where tenant_id = $1 and deleted_at is null), 30)) else 0 end) as slow,
          (select count(*)::int from items i left join categories c on c.tenant_id = i.tenant_id and c.id = i.category_id
            where i.tenant_id = $1 and i.deleted_at is null and (i.track_stock or coalesce(c.is_stock, false))) as stock,
          (select count(*)::int from purchase_orders where tenant_id = $1 and deleted_at is null and status in ('sent', 'part')) as orders_open,
          (select count(*)::int from stock_counts where tenant_id = $1 and deleted_at is null and status = 'open') as counts_open,
+         -- between branches (0161): on its way to one of theirs, and asked of one of theirs
+         (select count(*)::int from stock_transfers where tenant_id = $1 and deleted_at is null and status = 'sent' and branch_mine(to_store)) as coming,
+         (select count(*)::int from stock_requests where tenant_id = $1 and deleted_at is null and status = 'open' and branch_mine(from_store)) as asked,
          (select count(*)::int from tables where tenant_id = $1 and deleted_at is null) as tables,
          (select count(*)::int from bookings bk join stores s on s.tenant_id = bk.tenant_id and s.id = bk.store_id
            where bk.tenant_id = $1 and bk.deleted_at is null
              and (bk.booked_for at time zone s.timezone)::date >= (now() at time zone s.timezone)::date) as bookings,
          (select count(*)::int from customers where tenant_id = $1 and deleted_at is null) as customers,
          (select count(*)::int from printers where tenant_id = $1 and deleted_at is null) as printers,
-         (select count(*)::int from employees where tenant_id = $1 and deleted_at is null) as staff,
+         (select count(*)::int from employees where tenant_id = $1 and deleted_at is null and staff_mine(id)) as staff,
          (select count(*)::int from roles where tenant_id = $1 and deleted_at is null) as roles,
          -- invoices still owed (0159), and of them the ones past their due day
          (select count(*)::int from invoices where tenant_id = $1 and deleted_at is null and status = 'issued' and total > paid) as inv_owed,
@@ -49,7 +52,7 @@ const SQL = `
 
 export async function GET() {
   const ctx = await tenantContext();
-  const r = await readTenant(ctx.tenantId, async (c) => (await c.query(SQL, [ctx.tenantId])).rows[0] as Record<string, number>);
+  const r = await readTenant(ctx, async (c) => (await c.query(SQL, [ctx.tenantId])).rows[0] as Record<string, number>);
   const counts: Record<string, NavCount> = {};
   const put = (href: string, n: number, one: string, many: string) => {
     counts[href] = { n, say: `${n} ${n === 1 ? one : many}` };
@@ -67,6 +70,8 @@ export async function GET() {
   if (r.orders_open > 0) put("/backoffice/purchase-orders", r.orders_open, "order on its way", "orders on their way");
   // and the counts still being counted
   if (r.counts_open > 0) put("/backoffice/stock-counts", r.counts_open, "count being counted", "counts being counted");
+  if (r.coming + r.asked > 0)
+    counts["/backoffice/transfers"] = { n: r.coming + r.asked, say: [r.coming > 0 ? `${r.coming} on the way, to receive` : "", r.asked > 0 ? `${r.asked} asked for, to answer` : ""].filter(Boolean).join(", ") };
   put("/backoffice/tables", r.tables, "table", "tables");
   // a page of the premium tier: no number for a restaurant that does not have it
   if (ctx.premium) put("/backoffice/bookings", r.bookings, "booking from today on", "bookings from today on");

@@ -92,16 +92,16 @@ function Count({ c }: { c: NavCount | undefined }) {
 // Over a page’s heading: the group the page sits in ("Insights" over Sales
 // patterns). Nothing on the day’s page, nor on a page that is its own line of
 // the menu.
-export function Over({ mode, premium, mra, many = false }: { mode: Mode; premium: boolean; mra: boolean; many?: boolean }) {
-  const name = over(usePathname(), mode, premium, mra, many);
+export function Over({ mode, premium, mra, many = false, limited = false }: { mode: Mode; premium: boolean; mra: boolean; many?: boolean; limited?: boolean }) {
+  const name = over(usePathname(), mode, premium, mra, many, limited);
   return name ? <p className="bo-over">{name}</p> : null;
 }
 
 export function Side({
-  restaurant, id, employee, role, signOut, folded, opened, look, drawn, mode, premium, mra, many = false,
+  restaurant, id, employee, role, signOut, folded, opened, look, drawn, mode, premium, mra, many = false, limited = false,
 }: {
   // two or more branches: the pages only they have (Transfers)
-  many?: boolean;
+  many?: boolean; limited?: boolean;
   // a restaurant or a shop: which pages the menu has, and what it calls them
   mode: Mode;
   // the plan carries the premium pages
@@ -126,9 +126,9 @@ export function Side({
   drawn: number;
 }) {
   const path = usePathname();
-  const here = groupOf(path, mode, premium, mra, many);
-  const groups = useMemo(() => groupsFor(mode, premium, mra, many), [mode, premium, mra, many]);
-  const sections = useMemo(() => sectionsFor(mode, premium, mra, many), [mode, premium, mra, many]);
+  const here = groupOf(path, mode, premium, mra, many, limited);
+  const groups = useMemo(() => groupsFor(mode, premium, mra, many, limited), [mode, premium, mra, many, limited]);
+  const sections = useMemo(() => sectionsFor(mode, premium, mra, many, limited), [mode, premium, mra, many, limited]);
   const key = useSearchKey();
   const [away, setAway] = useState(folded);
   // The group holding the page that is open is open, on the server and in the
@@ -425,7 +425,7 @@ export function Side({
         </button>
       </nav>
       {/* once, and outside the menu: it has to open with the menu folded away too */}
-      <SearchBox mode={mode} premium={premium} mra={mra} many={many} />
+      <SearchBox mode={mode} premium={premium} mra={mra} many={many} limited={limited} />
     </>
   );
 }

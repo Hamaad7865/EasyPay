@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { onlyFor } from "@/lib/tenant";
+import { isLimited, onlyFor } from "@/lib/tenant";
 import { ask } from "@/lib/db";
 import { PageHead } from "../../ui";
 import { importCatalog } from "./actions";
@@ -13,6 +13,15 @@ import { Importer } from "./importer";
 // do, and then asks for it.
 export default async function ImportPage() {
   const ctx = await onlyFor("retail");
+  // a file sets products and prices, which every branch shares
+  if (isLimited(ctx)) {
+    return (
+      <div>
+        <PageHead title="Import products"><Link href="/backoffice/items" className="btn btn-quiet">Back to products</Link></PageHead>
+        <p className="note warn">Every branch shares the products and their prices, so a file is imported by someone who works at every branch. Your own branch&apos;s stock is changed under Stock on hand, or by receiving a delivery.</p>
+      </div>
+    );
+  }
   // a file writes costs, so importing is for someone who may see cost
   const costs = (await ask(`select has_perm($1, 'costs.view') as ok`, [ctx.employeeId])).rows[0]?.ok as boolean;
   // opening stock goes to the branch picked here (multi-branch)

@@ -1,117 +1,80 @@
 import Link from "next/link";
-import { redirect, unstable_rethrow } from "next/navigation";
 import { ArrowLeftRight } from "lucide-react";
-import { requirePerm, tenantContext } from "@/lib/tenant";
-import { readTenant, withTenant } from "@/lib/db";
+import { tenantContext } from "@/lib/tenant";
+import { readTenant } from "@/lib/db";
 import { UUID } from "@/lib/action";
-import { branches, pickedOf } from "@/lib/branch";
-import { units } from "@/lib/stock";
-import { Empty, Flash, PageHead, type Search } from "../../ui";
-import { type SendOption, TransferForm } from "../form";
+import { branches, everyBranchOf, pickedOf } from "@/lib/branch";
+import { fillFor } from "@/lib/restock";
+import { linesOf, moved, namesOf, sendOptions, transferProblem } from "@/lib/transfers";
+import { Empty, Flash, one, PageHead, type Search } from "../../ui";
+import { TransferForm } from "../form";
 
 const LIST = "/backoffice/transfers";
 const PATH = `${LIST}/new`;
 
-// What stock_transfer (migration 0138) refused, as a sentence. `names` are the products sent, by id; `from` the
-// sending branch's name.
-function problem(said: string, names: Map<string, string>, from: string): string {
-  const short = /^not-enough-stock:([0-9a-f-]{36}):(-?\d+)$/.exec(said);
-  if (short) return `Only ${units(Number(short[2]))} of ${names.get(short[1]) ?? "a product"} ${Number(short[2]) === 1000 ? "is" : "are"} at ${from}. Nothing was sent.`;
-  return (
-    {
-      "same-branch": "Pick two different branches.",
-      "unknown-store": "One of those branches is not one of yours. Reload the page.",
-      "no-lines": "Add what is sent first.",
-      "bad-quantity": "A quantity is not a number above zero.",
-      "not-counted": "One of the products does not count stock, so it cannot be sent.",
-      "pick-variant": "One of the products has sizes or colours: pick which one is sent.",
-      "unknown-line": "One of the lines is no longer there. Reload the page.",
-      "unknown-item": "One of the products is no longer there. Reload the page.",
-      forbidden: "Your role cannot adjust stock, so it cannot send it either.",
-    }[said] ?? "The transfer could not be made. Nothing was sent."
-  );
-}
-
-// One step (the spec's section 7): what leaves one branch arrives at the other at once. Then the note opens.
+// Sent: it leaves From now, and To receives it (stock_transfer_send, 0161). Or in one step, when whoever sends it
+// works at both branches and says it is there already (stock_transfer, 0138). Then its note opens.
 async function send(f: FormData) {
   "use server";
-  let to = PATH;
-  try {
-    const ctx = await requirePerm("stock.adjust");
-    if (String(f.get("lines_ok") ?? "") !== "1") throw new Error("A quantity is not a number above zero.");
-    let raw: unknown = null;
+  const request = String(f.get("request") ?? "");
+  const asked = UUID.test(request) ? request : null;
+  await moved(asked ? `${PATH}?request=${asked}` : PATH, async (c, ctx) => {
+    const lines = linesOf(f, "Add what is sent first.");
+    const id = (k: string) => (UUID.test(String(f.get(k) ?? "")) ? String(f.get(k)) : null);
+    const [from, to] = [id("from"), id("to")];
+    const names = await namesOf(c, ctx.tenantId, lines);
+    const fromName = (await everyBranchOf(c)).find((b) => b.id === from)?.name ?? "that branch";
+    const note = String(f.get("note") ?? "").trim().slice(0, 200) || null;
+    // a form that does not say (one opened before 0161) means what it always meant
+    const there = String(f.get("how") ?? "there") === "there" && !asked && (await branches(c, ctx.tenantId)).some((b) => b.id === to);
     try {
-      raw = JSON.parse(String(f.get("lines") ?? "[]"));
-    } catch {
-      raw = null;
+      const r = there
+        ? await c.query(`select stock_transfer($1, $2, $3, $4, $5::jsonb, $6) as id`, [ctx.tenantId, ctx.employeeId, from, to, JSON.stringify(lines), note])
+        : await c.query(`select stock_transfer_send($1, $2, $3, $4, $5::jsonb, $6, $7) as id`, [ctx.tenantId, ctx.employeeId, from, to, JSON.stringify(lines), note, asked]);
+      return `${LIST}/${r.rows[0].id}`;
+    } catch (e) {
+      throw new Error(transferProblem(e, names, fromName));
     }
-    if (!Array.isArray(raw) || raw.length === 0 || raw.length > 500) throw new Error("Add what is sent first.");
-    const lines = raw.map((x) => {
-      const o = (x ?? {}) as Record<string, unknown>;
-      const item = String(o.item ?? "");
-      const variant = o.variant === null || o.variant === undefined || o.variant === "" ? null : String(o.variant);
-      if (!UUID.test(item) || (variant !== null && !UUID.test(variant)) || !Number.isInteger(o.qty) || (o.qty as number) <= 0) throw new Error("The lines could not be read. Reload the page and try again.");
-      return { item, variant, qty: o.qty as number };
-    });
-    const from = String(f.get("from") ?? "");
-    const dest = String(f.get("to") ?? "");
-    const id = await withTenant(ctx.tenantId, async (c) => {
-      // the words for a refusal are read first: once the database refuses, this transaction can ask nothing more
-      const names = new Map(
-        ((await c.query(`select id::text, name from items where tenant_id = $1 and id = any($2::uuid[])`, [ctx.tenantId, lines.map((l) => l.item)])).rows as { id: string; name: string }[]).map((r) => [r.id, r.name]),
-      );
-      const fromName = UUID.test(from) ? (((await c.query(`select name from stores where tenant_id = $1 and id = $2`, [ctx.tenantId, from])).rows[0]?.name as string | undefined) ?? "that branch") : "that branch";
-      try {
-        return (await c.query(`select stock_transfer($1, $2, $3, $4, $5::jsonb, $6) as id`, [
-          ctx.tenantId, ctx.employeeId, UUID.test(from) ? from : null, UUID.test(dest) ? dest : null, JSON.stringify(lines), String(f.get("note") ?? "").trim().slice(0, 200) || null,
-        ])).rows[0].id as string;
-      } catch (e) {
-        throw new Error(problem(e instanceof Error ? e.message : "", names, fromName));
-      }
-    });
-    to = `${LIST}/${id}`;
-  } catch (e) {
-    unstable_rethrow(e);
-    const said = e instanceof Error ? e.message : "";
-    redirect(`${PATH}?err=${encodeURIComponent(said.startsWith("Forbidden") ? "Your role cannot adjust stock, so it cannot send it either." : said || "The transfer could not be made. Nothing was sent.")}`);
-  }
-  redirect(to);
+  });
 }
 
+type Asked = { id: string; number: string; from_store: string; for_store: string; note: string | null; status: string };
+
+// `request`: the request it answers, whose lines it starts from. `fill`: from and to, as Restock branches links here,
+// starting with what that page suggests for the two.
 export default async function NewTransfer({ searchParams }: { searchParams: Search }) {
   const sp = await searchParams;
   const ctx = await tenantContext();
-  const d = await readTenant(ctx.tenantId, async (c) => {
-    const all = await branches(c, ctx.tenantId);
-    const picked = await pickedOf(all);
+  const request = UUID.test(one(sp.request)) ? one(sp.request) : null;
+  const [fillFrom, fillTo] = one(sp.fill).split(":");
+  const d = await readTenant(ctx, async (c) => {
+    const mine = await branches(c, ctx.tenantId);
+    const every = await everyBranchOf(c);
+    const picked = await pickedOf(mine);
     const may = (await c.query(`select has_perm($1, 'stock.adjust') as ok`, [ctx.employeeId])).rows[0].ok as boolean;
-    // every counted line, a product or one of its variants, with what each branch holds of it
-    const options = (
-      await c.query(
-        `select i.id::text || coalesce(':' || v.id::text, '') as key, i.id as item, v.id as variant,
-                i.name || coalesce(', ' || v.name, '') as label, coalesce(v.sku, i.sku) as sku, coalesce(v.barcode, i.barcode) as barcode,
-                coalesce((select json_object_agg(l.store_id, l.qty) from stock_levels l
-                           where l.tenant_id = i.tenant_id and l.item_id = i.id and l.variant_id is not distinct from v.id), '{}'::json) as at
-           from items i
-           left join categories c on c.tenant_id = i.tenant_id and c.id = i.category_id
-           left join item_variants v on v.tenant_id = i.tenant_id and v.item_id = i.id and v.deleted_at is null
-          where i.tenant_id = $1 and i.deleted_at is null and (i.track_stock or coalesce(c.is_stock, false))
-          order by 4`,
-        [ctx.tenantId],
-      )
-    ).rows as SendOption[];
-    return { all, picked, may, options };
+    const asked = request
+      ? ((await c.query(`select id, number, from_store, for_store, note, status from stock_requests where tenant_id = $1 and id = $2 and deleted_at is null`, [ctx.tenantId, request])).rows[0] as Asked | undefined)
+      : undefined;
+    const filling = !asked && fillFrom && mine.some((b) => b.id === fillFrom) && every.some((b) => b.id === fillTo) && fillFrom !== fillTo;
+    const lines = asked
+      ? ((
+          await c.query(`select item_id::text || coalesce(':' || variant_id::text, '') as key, qty from stock_request_lines where tenant_id = $1 and request_id = $2`, [ctx.tenantId, asked.id])
+        ).rows as { key: string; qty: number }[])
+      : filling
+        ? await fillFor(c, fillFrom, fillTo)
+        : [];
+    return { mine, every, picked, may, asked, filling, lines, options: may ? await sendOptions(c, ctx.tenantId) : [] };
   });
   const head = (
-    <PageHead title="New transfer" lede="Stock sent from one branch to another. It leaves one and arrives at the other at once, at the sending branch's cost. It is not a sale: no receipt, no tax.">
+    <PageHead title="New transfer" lede="Stock sent from one branch to another, at the sending branch's cost. It is not a sale: no receipt, no tax.">
       <Link href={LIST} className="btn btn-quiet">All transfers</Link>
     </PageHead>
   );
-  if (d.all.length < 2) {
+  if (d.every.length < 2 || d.mine.length === 0) {
     return (
       <div>
         {head}
-        <Empty icon={ArrowLeftRight} title="This account has one branch">Stock is sent between branches. EasyPay adds a branch when you open one.</Empty>
+        <Empty icon={ArrowLeftRight} title={d.every.length < 2 ? "This account has one branch" : "You work at no branch"}>Stock is sent between branches. EasyPay adds a branch when you open one.</Empty>
       </div>
     );
   }
@@ -123,11 +86,32 @@ export default async function NewTransfer({ searchParams }: { searchParams: Sear
       </div>
     );
   }
+  if (d.asked && (d.asked.status !== "open" || !d.mine.some((b) => b.id === d.asked!.from_store))) {
+    return (
+      <div>
+        {head}
+        <Empty icon={ArrowLeftRight} title={d.asked.status !== "open" ? `Request ${d.asked.number} was already answered` : `Request ${d.asked.number} is for another branch to answer`}>
+          <Link href={`${LIST}/requests/${d.asked.id}`}>See the request</Link>
+        </Empty>
+      </div>
+    );
+  }
   return (
     <div>
       {head}
       <Flash sp={sp} />
-      <TransferForm action={send} branches={d.all.map((b) => ({ id: b.id, name: b.name }))} from={d.picked?.id ?? d.all[0].id} options={d.options} />
+      {d.asked && <p className="note">This answers request {d.asked.number}{d.asked.note ? `: ${d.asked.note}` : ""}. Change what you cannot send, and take off what you do not have.</p>}
+      {d.filling && d.lines.length > 0 && <p className="note">Filled with what Restock branches suggests for these two. Change it as you need.</p>}
+      <TransferForm
+        action={send}
+        branches={d.every.map((b) => ({ id: b.id, name: b.name }))}
+        mine={d.mine.map((b) => b.id)}
+        from={d.asked?.from_store ?? (d.filling ? fillFrom : (d.picked?.id ?? d.mine[0].id))}
+        to={d.asked?.for_store ?? (d.filling ? fillTo : undefined)}
+        options={d.options}
+        lines={d.lines}
+        request={d.asked?.id ?? null}
+      />
     </div>
   );
 }

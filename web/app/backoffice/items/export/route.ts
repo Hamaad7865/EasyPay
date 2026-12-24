@@ -46,10 +46,10 @@ export async function GET(req: Request) {
   if (ctx.mode !== "retail") return new Response("Not found", { status: 404 });
   const template = new URL(req.url).searchParams.get("template") === "1";
   // the Cost column is filled only for someone who may see cost; left empty, an import keeps the cost a line has
-  const costs = template || (await readTenant(ctx.tenantId, async (c) => (await c.query(`select has_perm($1, 'costs.view') as ok`, [ctx.employeeId])).rows[0].ok as boolean));
+  const costs = template || (await readTenant(ctx, async (c) => (await c.query(`select has_perm($1, 'costs.view') as ok`, [ctx.employeeId])).rows[0].ok as boolean));
   const { rows, levels, branch } = template
     ? { rows: [] as Row[], levels: true, branch: null }
-    : await readTenant(ctx.tenantId, async (c) => {
+    : await readTenant(ctx, async (c) => {
         const all = await branches(c, ctx.tenantId);
         const picked = await pickedOf(all);
         // one branch: all of it, as before branches; several: the one picked, or none with All branches
@@ -64,7 +64,7 @@ export async function GET(req: Request) {
                     (select t.name from item_taxes it join taxes t on t.tenant_id = it.tenant_id and t.id = it.tax_id
                       where it.tenant_id = i.tenant_id and it.item_id = i.id and it.deleted_at is null limit 1) as tax,
                     l.reorder_point, l.reorder_qty,
-                    coalesce(l.qty, case when v.id is null and $2::uuid is null then i.stock_qty end, 0)::int as qty,
+                    coalesce(l.qty, case when v.id is null and $2::uuid is null then stock_seen(i.tenant_id, i.id, i.stock_qty) end, 0)::int as qty,
                     i.sold_by, i.open_price, i.track_stock
                from items i
                left join item_variants v on v.tenant_id = i.tenant_id and v.item_id = i.id and v.deleted_at is null
