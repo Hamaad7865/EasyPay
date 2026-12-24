@@ -98,7 +98,7 @@ const STORES = `coalesce((select json_agg(json_build_object('id', s.id, 'name', 
                           from stores s where s.tenant_id = $1 and s.deleted_at is null), '[]'::json)`;
 // the tills, branch by branch as above: those in use, then those removed that opened a day (one that never did sold
 // nothing). For a login that works at some branches, theirs (pos_devices' own rule, 0160).
-const TILLS = `coalesce((select json_agg(json_build_object('id', d.id, 'name', d.name, 'code', d.code, 'store_id', d.store_id, 'gone', d.deleted_at is not null)
+export const TILLS = `coalesce((select json_agg(json_build_object('id', d.id, 'name', d.name, 'code', d.code, 'store_id', d.store_id, 'gone', d.deleted_at is not null)
                                   order by s.created_at, s.id, d.deleted_at is not null, d.name, d.code)
                           from pos_devices d join stores s on s.tenant_id = d.tenant_id and s.id = d.store_id and s.deleted_at is null
                          where d.tenant_id = $1
@@ -115,6 +115,11 @@ const asLists = (r: ListsRow): Lists => ({ tz: r.tz ?? "Indian/Mauritius", emplo
 
 export async function lists(c: PoolClient, tenantId: string): Promise<Lists> {
   return asLists((await c.query(`select ${LISTS}`, [tenantId])).rows[0] as ListsRow);
+}
+
+// The tills alone, for a page that has to read the one its address asks for before it asks for anything else.
+export async function tills(c: PoolClient, tenantId: string): Promise<Till[]> {
+  return ((await c.query(`select ${TILLS} as tills`, [tenantId])).rows[0] as { tills: Till[] }).tills;
 }
 
 // What every report asks before its figures: the filters' choices, whether

@@ -209,6 +209,37 @@ const id = () => crypto.randomUUID();
     t = await pdf({}, { ...ctx, branch: quay });
     check('F4 of a branch, its name', t.includes('Two Shops, Quay ·'), t);
 
+    // ---- H: the dashboard ----
+    const H = '/backoffice';
+    const today = { from: days.to, to: days.to };
+    const gross = (q) => q.says.match(/Total gross sales (Rs [\d,.]+)/)?.[1];
+    const now = (q) => q.says.match(/Sales today(?: on [^R]*)? (Rs [\d,.]+)/)?.[1];
+    // E sold a second Mug at the Back till, on account
+    const D = { counter: 'Rs 1', back: 'Rs 40', old: 'Rs 300', quay: 'Rs 4,000' };
+    const near = (a, b) => (a ?? '').replace(/\.00$/, '') === b;
+    p = await see(H, today);
+    check('H1 the dashboard starts at All tills', !p.error && said(p) === 'All tills' && near(gross(p), 'Rs 4,341') && near(now(p), 'Rs 4,341') && p.says.includes('By branch'), p.error || [said(p), gross(p), now(p)].join(' / '));
+    const off = [];
+    for (const t of Object.keys(T)) {
+      const q = await see(H, { ...today, till: T[t] });
+      const recent = [...new Set([...q.html.matchAll(/RT-(\w+)-\d+/g)].map((m) => m[1]))].join();
+      if (q.error || !near(gross(q), D[t]) || !near(now(q), D[t]) || recent !== t) off.push(`${t}: ${q.error || [gross(q), now(q), recent].join(' / ')}`);
+    }
+    check('H2 each till alone: today, the days picked and the latest receipts', off.length === 0, off.join(' | '));
+    p = await see(H, { ...today, compare: '1', till: T.back });
+    check('H3 it says which till, and that its day is closed', p.says.includes('Sales today on Back till') && p.says.includes('For the days picked on Back till') && p.says.includes('Not open on this till'), p.says.slice(0, 900));
+    check('H4 no branch is set beside the others for one till', !p.says.includes('By branch'));
+    const kept = [...p.html.matchAll(/href="([^"]*(?:reports\/(?:sales|items|tax|day-close)|backoffice\?from|backoffice\/receipts\?t)[^"]*)"/g)].map((m) => m[1]);
+    check('H5 every way on from its figures keeps the till', kept.length >= 8 && kept.every((h) => h.includes('till=' + T.back)), kept.filter((h) => !h.includes('till=')).join(' '));
+    p = await see(H, { ...today, till: T.counter });
+    check('H6 the Counter\'s day is open', p.says.includes('Day on Counter') && !p.says.includes('Not open on this till') && !/open on \d tills/.test(p.says));
+    p = await see(H, { ...today, till: T.quay }, { ...ctx, branch: main });
+    check('H7 a till of a branch that is not the one picked is All tills of it', !p.error && said(p) === 'All tills' && near(gross(p), 'Rs 341'), p.error || gross(p));
+    p = await see(H, { ...today, till: theirs });
+    check('H8 and another account\'s is All tills', !p.error && said(p) === 'All tills' && near(gross(p), 'Rs 4,341'), p.error || gross(p));
+    p = await see(H, { ...today, till: T.back }, { ...ctx, scope: [quay] });
+    check('H9 a branch\'s manager is told nothing of another\'s till', !p.error && near(gross(p), 'Rs 4,000') && !/Back till|Counter|Old till/.test(p.says), p.error || gross(p));
+
     // ---- G: a login that works at one branch ----
     const mgr = { ...ctx, scope: [quay] };
     p = await see(R + 'sales', { ...days, till: T.back }, mgr);

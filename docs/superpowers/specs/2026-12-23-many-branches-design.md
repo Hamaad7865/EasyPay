@@ -109,8 +109,11 @@ under All branches, every till, branch by branch. A till that was removed is sti
 ever opened a day. It is drawn only where there are two tills or more to choose from.
 
 - **Where**: Sales summary, Sales journal (and its PDF), Item or Product sales, Orders or Sales, Tax, Day closing, Time
-  cards, Sales patterns, Menu or Product performance, Staff performance, and Receipts by day. Stock belongs to a branch
-  and not to a till, so the Stock reports have none; nor has the dashboard.
+  cards, Sales patterns, Menu or Product performance, Staff performance, Receipts by day, and the
+  dashboard. Stock belongs to a branch and not to a till, so the Stock reports have none.
+- **On the dashboard**: today's sales, the figures of the days picked, the latest receipts and whether the day is open
+  are the till's. Open orders are on every tablet of the branch, so they stay every till's and say so; what needs
+  attention, the tables and the bookings stay the branch's.
 - **Side by side**: the Sales summary under All tills has a By till table. A till in it opens the same report for it.
 - **Not remembered**: the till is in the page's address (`till=<id>`), not in the browser as the branch is. A report
   opened afresh is every till's, so one till's figures are never read as the shop's. The filters, the days and the links

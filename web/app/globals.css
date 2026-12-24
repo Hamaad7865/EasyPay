@@ -1245,7 +1245,7 @@ details.card:not([open]) > summary.card-head { border-bottom: 0; }
 .home-fig > span { display: block; font-size: 11.5px; color: var(--ink3); white-space: nowrap; }
 .bo-main a.home-fig strong { transition: color 0.15s; }
 .bo-main a.home-fig:hover strong { color: var(--accent); }
-.home-actions { display: flex; align-items: center; gap: 8px; }
+.home-actions { display: flex; align-items: flex-end; gap: 8px; }
 
 .home-top { display: grid; grid-template-columns: minmax(0, 1.75fr) minmax(0, 1fr); gap: 16px; margin-bottom: 16px; align-items: stretch; }
 .pane {
@@ -2216,6 +2216,9 @@ html:has(.import-dialog[open]) { overflow: hidden; }
   .bo-body .page-head { flex-direction: column; align-items: stretch; gap: 12px; margin-bottom: 16px; }
   .bo-body .page-head .lede { margin-bottom: 0 !important; }
   .bo-body .page-actions > * { flex: 1 1 auto; }
+  /* the dashboard's: the branch and the till on one row, its two buttons on the next */
+  .bo-body .home-actions { flex-wrap: wrap; width: 100%; }
+  .bo-body .home-actions > * { flex: 1 1 calc(50% - 4px); min-width: 0; justify-content: center; }
   .bo-body .bo-toolbar > :not(.spacer) { flex: 1 1 auto; }
 
   /* a card: less room round it, and its head's search under its title, the width of the card */
