@@ -33,6 +33,8 @@ const KEPT = [
   'grid_pages', 'grid_page_items', 'tables', 'floor_elements', 'printers', 'pos_settings', 'customers', 'suppliers',
   'stock_levels', 'purchase_orders', 'purchase_order_lines', 'deliveries', 'delivery_lines',
   'stock_counts', 'stock_count_lines', 'doc_counters', 'stock_transfers', 'stock_transfer_lines', 'stock_requests', 'stock_request_lines',
+  // one supplier order for all branches (0163), the paper its branches' orders were made from
+  'bulk_orders', 'bulk_order_lines', 'bulk_order_splits',
   'promotions', 'crash_reports', 'pictures', 'mra_records',
   'assistant_codes', 'assistant_grants', 'assistant_calls', 'assistant_proposals', 'assistant_log',
   // unlike Clear test activity, the tills stay: their keys, their codes, when they were heard from

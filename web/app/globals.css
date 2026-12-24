@@ -2408,6 +2408,21 @@ html:has(.import-dialog[open]) { overflow: hidden; }
 .per-branch li { display: flex; justify-content: space-between; gap: 10px; padding: 6px 10px; border-radius: 8px; background: var(--well); font-size: 13px; }
 .per-branch li.low { background: var(--amber-bg); color: var(--amber); }
 .per-branch li strong { font-variant-numeric: tabular-nums; }
+/* the same grid, typed into: how many each branch gets (purchase-orders/bulk) */
+.per-branch.type { grid-template-columns: repeat(auto-fill, minmax(215px, 1fr)); }
+.per-branch.type li { align-items: center; padding: 6px 6px 6px 10px; }
+.per-branch.type label { min-width: 0; }
+/* (:not: no weaker than the rule every field has) */
+.bo-main input.narrow[aria-invalid="true"]:not([type="checkbox"]):not([type="radio"]):not([type="color"]) { border-color: var(--red); }
+
+/* what is only on paper: the supplier's copy of an order for all branches */
+.print-only { display: none; }
+@media print {
+  .print-only { display: block; }
+  /* paper does not scroll: a table kept wide for the screen lost its last columns, the totals, on an A4 page */
+  .table-scroll { overflow: visible; }
+  .bo-main .table-scroll table { min-width: 0; }
+}
 
 /* a branch's sales beside the best branch's (branches/page.tsx) */
 .branch-bar { display: block; width: 120px; height: 4px; margin-top: 6px; border-radius: 2px; background: var(--well); overflow: hidden; }

@@ -90,6 +90,8 @@ async function cancelOrder(f: FormData) {
 type OrderRow = {
   id: string; number: string; status: OrderStatus; store_id: string; supplier_id: string; supplier: string | null;
   expected: string | null; note: string | null; sent_on: string | null; made_on: string; by: string | null; today: string;
+  // the order for all branches it is part of (0163); its number, for who may see that one
+  bulk_id: string | null; bulk_number: string | null;
 };
 type LineRow = { id: string; item_id: string; variant_id: string | null; name: string; variant: string | null; qty: number; unit_cost: string; got: number };
 type DeliveryRow = {
@@ -115,11 +117,12 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
       c.query(
         `select o.id, o.number, o.status, o.store_id, o.supplier_id, s.name as supplier, o.expected_on::text as expected, o.note,
                 (o.sent_at at time zone st.timezone)::date::text as sent_on, (o.created_at at time zone st.timezone)::date::text as made_on,
-                e.name as by, to_char(now() at time zone st.timezone, 'YYYY-MM-DD') as today
+                o.bulk_id, b.number as bulk_number, e.name as by, to_char(now() at time zone st.timezone, 'YYYY-MM-DD') as today
            from purchase_orders o
            join stores st on st.tenant_id = o.tenant_id and st.id = o.store_id
            left join suppliers s on s.tenant_id = o.tenant_id and s.id = o.supplier_id
            left join employees e on e.tenant_id = o.tenant_id and e.id = o.created_by
+           left join bulk_orders b on b.tenant_id = o.tenant_id and b.id = o.bulk_id
           where o.tenant_id = $1 and o.id = $2 and o.deleted_at is null`,
         [ctx.tenantId, id],
       ),
@@ -199,6 +202,11 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
           <span className={ORDER_TONE[o.status]}>{ORDER_STATUS[o.status]}</span>
         )}
         <span className="muted">An order can arrive in several deliveries.</span>
+        {o.bulk_id && (
+          <span className="muted">
+            {o.bulk_number ? <>Part of <Link href={`${PATH}/bulk/${o.bulk_id}`}>order {o.bulk_number}</Link>, for all branches.</> : "Head office made it, as part of one order for all branches."}
+          </span>
+        )}
         <span className="spacer" />
         {d.may.receive && o.status === "part" && (
           <form action={closeOrder}>

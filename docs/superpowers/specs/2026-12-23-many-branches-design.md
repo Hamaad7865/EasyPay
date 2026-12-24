@@ -61,13 +61,53 @@ for. What no branch has goes on the reorder list for suppliers. One branch's reo
 ## 7. Not done
 
 - A price of its own for one branch: the till does not read `store_item_overrides`.
-- Receiving a transfer on the till: it is received in the back office.
+- Transfers and the other branches' stock on a tablet that is offline: they are asked of the server, and the till says so.
 - Stock on its way has no value of its own in the stock value report.
 - The branch picker says "All branches" to a login limited to several; it means all of theirs.
 
-## 8. Checked by
+## 8. On the till (0163)
+
+Shop staff live on the till, so a tablet linked to a shop with two branches or more has:
+
+- **The other branches in Stock check.** Each size and colour says how many the other branches hold; tapped, which ones,
+  with their phone number and "Ask for it". `GET /stock/branches` (`till_other_stock`) gives quantities, never costs.
+- **A Transfers tab in Stock.** What is on its way here is received, line by line, and what did not arrive is written
+  off as in section 3. What another branch asks is sent, or declined with a reason. The till asks, sends and calls back.
+  The list is `GET /transfers` (`till_transfers`): what is open, and what was closed in the last two weeks.
+- **A number on the menu key and on Stock** for what waits for someone there. It is asked for every five minutes.
+
+Changes go through `sync_push` as `transfer.send`, `.receive`, `.cancel`, `.ask` and `.ask_close`, one at a time while the
+person waits, as a delivery does. Nothing is queued: two branches change the same paper, and stock promised offline may
+be gone. Each is done once however often it is sent (the id is made on the tablet). Who may is as in the back office,
+or with the word of someone who may; the word is of someone who works at that branch.
+
+The functions of 0161 are now thin names over `…_as` functions that also take that word, so both doors do the same thing.
+
+A refusal of the two GETs is a 400: a till that is answered 403 takes its key for removed.
+
+## 9. One supplier order for all branches (0163, `web/lib/bulk.ts`)
+
+Purchase orders, "Order for all branches". A bulk order (`B-0001`) has a supplier and, for each product, how many each
+branch gets. It is typed, or filled with what every branch is low on. Sent, it makes ordinary purchase orders, which
+are received, closed and paid for as any other:
+
+- **Delivered to each branch**: one purchase order per branch. The printed copy lists the whole, then each address with
+  what goes there.
+- **Delivered to one branch**: one purchase order there, for all of it. What arrives is sent on from the bulk order's
+  page: a transfer to each branch. The page proposes what each is owed. When only part arrived, each gets its share, the
+  receiving branch included, in whole units, and never more than is on its shelf.
+
+Only a login that works at every branch makes, sends or cancels one. A login of the branch it is all delivered to sees it
+and sends the parts on (Adjust stock). Any other branch sees only its own purchase order. It is cancelled as a whole
+until something has arrived; after that, branch by branch. Two people sending the same delivery on at once: the second
+is refused (`split-changed`), since the page says how many transfers it had seen.
+
+## 10. Checked by
 
 `db/tests/many-branches.test.cjs` (twenty branches; every back office page, found on the disk, opened as one branch's
-manager), `db/tests/multi-branch.test.cjs`, `web/lib/restock-plan.test.mjs`, `web/lib/nav.test.mjs`.
+manager), `db/tests/multi-branch.test.cjs`, `db/tests/till-transfers.test.cjs` and the till's `TransferFormTest` (the same
+example payloads), `db/tests/bulk-orders.test.cjs`, `web/lib/bulk.test.mjs`, `web/lib/restock-plan.test.mjs`,
+`web/lib/nav.test.mjs`.
 
-To put live: apply 0160, 0161 and 0162 before the web app, which calls their functions on every page.
+To put live: apply 0160 to 0163 first, then the till API (`hello.ts`), then the web app; the till's screens come with the
+next APK. An older till keeps working.

@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { redirect, unstable_rethrow } from "next/navigation";
 import { ClipboardList } from "lucide-react";
-import { onlyFor, requirePerm } from "@/lib/tenant";
+import { isLimited, onlyFor, requirePerm } from "@/lib/tenant";
 import { readTenant, withTenant } from "@/lib/db";
 import { text, UUID } from "@/lib/action";
 import { loadSettings, money } from "@/lib/settings";
@@ -115,6 +115,9 @@ export default async function PurchaseOrdersPage({ searchParams }: { searchParam
       lede="What the shop has ordered from its suppliers, and what has arrived. Receiving a delivery adds it to stock at the cost on the supplier's invoice."
     >
       <BranchPicker all={d.all} picked={d.picked?.id ?? null} />
+      {d.may.view && d.may.receive && d.all.length > 1 && !isLimited(ctx) && (
+        <Link href={`${PATH}/bulk`} className="btn btn-quiet">Order for all branches</Link>
+      )}
       {d.may.view && d.may.receive && (
         <Link href={`${PATH}/receive`} className="btn btn-quiet">Receive without an order</Link>
       )}

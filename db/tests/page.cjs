@@ -107,9 +107,9 @@ async function open(client, ctx, href, sp = {}, { params, file } = {}) {
 
 // The server action a page's form was given, by the name of its function: a page keeps them beside itself and exports
 // none. Null when the page draws no such form for this person.
-async function element(client, ctx, href, action) {
+async function element(client, ctx, href, action, { params, file } = {}) {
   const who = whoOf(ctx);
-  const el = await loader(client, who, href)(path.join(WEB, 'app', href.replace(/^\//, ''), 'page.tsx')).default({ searchParams: Promise.resolve({}) });
+  const el = await loader(client, who, href)(path.join(WEB, 'app', file ?? href.replace(/^\//, ''), 'page.tsx')).default({ searchParams: Promise.resolve({}), params: Promise.resolve(params ?? {}) });
   const find = (x) => {
     if (Array.isArray(x)) { for (const y of x) { const f = find(y); if (f) return f; } return null; }
     if (!x || typeof x !== 'object' || !x.props) return null;

@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { PackageOpen } from "lucide-react";
-import { onlyFor } from "@/lib/tenant";
+import { isLimited, onlyFor } from "@/lib/tenant";
 import { readTenant } from "@/lib/db";
 import { act, Refused, UUID } from "@/lib/action";
 import { branches, everyBranchOf, pickedOf } from "@/lib/branch";
@@ -122,7 +122,7 @@ export default async function RestockPage({ searchParams }: { searchParams: Sear
         <Card
           title="To order from a supplier"
           lede="No branch has enough of these to spare."
-          action={d.may.receive ? <Link href="/backoffice/purchase-orders" className="btn-quiet btn-sm">Purchase orders</Link> : undefined}
+          action={!d.may.receive ? undefined : isLimited(ctx) ? <Link href="/backoffice/purchase-orders" className="btn-quiet btn-sm">Purchase orders</Link> : <Link href="/backoffice/purchase-orders/bulk" className="btn-quiet btn-sm">One order for all branches</Link>}
           flush
         >
           <div className="table-scroll">

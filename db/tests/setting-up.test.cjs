@@ -31,6 +31,8 @@ const KEPT = [
   'stock_counts', 'stock_count_lines', 'doc_counters',
   // stock sent between branches (0138): entered in the back office, as a delivery is
   'stock_transfers', 'stock_transfer_lines', 'stock_requests', 'stock_request_lines',
+  // one supplier order for all branches (0163), the paper its branches' orders were made from
+  'bulk_orders', 'bulk_order_lines', 'bulk_order_splits',
   // a shop's promotions (0110) are prices it decided on, not its trying
   'promotions',
   // what a till wrote down when it stopped: EasyPay's own, not the client's trying
