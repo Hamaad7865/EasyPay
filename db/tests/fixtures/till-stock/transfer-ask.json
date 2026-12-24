@@ -1,0 +1,21 @@
+{
+  "type": "transfer.ask",
+  "payload": {
+    "id": "request-1",
+    "store_id": "store-1",
+    "from_store_id": "store-2",
+    "note": "For Saturday",
+    "lines": [
+      {
+        "item_id": "item-1",
+        "variant_id": "",
+        "qty": 3000
+      },
+      {
+        "item_id": "item-2",
+        "variant_id": "variant-1",
+        "qty": 1000
+      }
+    ]
+  }
+}

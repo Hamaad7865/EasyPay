@@ -1,0 +1,8 @@
+{
+  "type": "transfer.ask_close",
+  "payload": {
+    "id": "request-1",
+    "how": "declined",
+    "why": "We need it ourselves"
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "type": "transfer.cancel",
+  "payload": {
+    "id": "transfer-1"
+  }
+}

@@ -75,6 +75,10 @@ interface CatalogDao {
     @Query("SELECT COUNT(*) FROM stores WHERE deleted_at IS NULL")
     suspend fun storeCount(): Int
 
+    // the same as it changes: a second branch is opened while the till is on
+    @Query("SELECT COUNT(*) FROM stores WHERE deleted_at IS NULL")
+    fun storeCountFlow(): kotlinx.coroutines.flow.Flow<Int>
+
     @Upsert
     suspend fun upsertItemTaxes(rows: List<ItemTaxCrossRef>)
 

@@ -20,7 +20,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -35,9 +37,12 @@ import com.restopos.core.common.Scanner
 import com.restopos.core.data.Found
 import com.restopos.core.data.LinePrice
 import com.restopos.core.data.RetailSales
+import com.restopos.core.data.TransferForm
+import com.restopos.core.data.Transfers
 import com.restopos.core.database.ItemEntity
 import com.restopos.core.database.ItemVariantEntity
 import com.restopos.core.database.TillDatabase
+import com.restopos.core.network.dto.BranchStock
 import com.restopos.core.sync.SessionStore
 import com.restopos.core.ui.Field
 import com.restopos.core.ui.IconKey
@@ -47,10 +52,12 @@ import com.restopos.core.ui.ScreenHead
 import com.restopos.core.ui.T
 import com.restopos.core.ui.Toaster
 import com.restopos.core.ui.V
+import com.restopos.core.ui.VBtn
 import com.restopos.core.ui.VI
 import com.restopos.core.ui.VIcon
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -68,14 +75,38 @@ import javax.inject.Inject
 // Behind Stock check: the products that match what was typed, and the one
 // that is open with what the shop holds of each line of it. Nothing is
 // changed from here: a price is changed under Products & stock, and stock in
-// the back office, where each change keeps its reason.
+// the back office, where each change keeps its reason. Another branch is
+// asked for it under Stock, Transfers.
 @OptIn(ExperimentalCoroutinesApi::class)
 @HiltViewModel
 class StockCheckViewModel @Inject constructor(
     private val db: TillDatabase,
     private val session: SessionStore,
     private val sales: RetailSales,
+    private val transfers: Transfers,
 ) : ViewModel() {
+    // the shop has other branches, and this till can ask about them
+    val many: StateFlow<Boolean> = transfers.many.stateIn(viewModelScope, SharingStarted.Eagerly, false)
+    // What the other branches hold of the open product, asked of the server as it opens.
+    sealed interface Others {
+        data object Asking : Others
+        data class No(val why: String) : Others
+        data class Known(val branches: List<BranchStock>) : Others
+    }
+    private val _others = MutableStateFlow<Others>(Others.Asking)
+    val others: StateFlow<Others> = _others
+    private var looking: Job? = null
+    fun lookElsewhere() {
+        val item = open.value?.item?.id ?: return
+        looking?.cancel()
+        _others.value = Others.Asking
+        looking = viewModelScope.launch {
+            _others.value = transfers.otherStock(item).fold({ Others.Known(it) }, { Others.No(it.message ?: "The server could not say just now.") })
+        }
+    }
+    // "Ask for it": Stock opens on a request to that branch with this on it
+    fun askFor(branch: String, item: String, variant: String) { transfers.wanted.value = Transfers.Wanted(branch, item, variant) }
+
     val query = MutableStateFlow("")
     // nothing typed, nothing listed: the list is the answer to a question
     val matches: StateFlow<List<ItemEntity>> = query.map { it.trim() }.distinctUntilChanged()
@@ -98,6 +129,7 @@ class StockCheckViewModel @Inject constructor(
         val levels = if (storeId == null) emptyList() else db.retail().levelsOf(storeId, itemId)
         val category = db.ops().categoryOfItem(itemId)
         open.value = ProductOpen(item, category?.name, db.retail().variantsOf(itemId), levels.associate { it.variant_id to it.qty }, item.track_stock || category?.is_stock == true, variantId)
+        if (many.value && open.value?.counted == true) lookElsewhere()
     }
 
     // Done on the keyboard: a whole code opens its product, and so does a
@@ -135,15 +167,19 @@ private val HM = SimpleDateFormat("HH:mm", Locale.US)
 // and see what the shop holds of every size and colour of it. The products
 // that match are down the left; the one that is open fills the right, a row
 // for each of its variants. The figures are the till's own: what the back
-// office sent at the last sync, less what this till has sold since.
+// office sent at the last sync, less what this till has sold since. A shop
+// with other branches also sees what each of them holds, asked of the server
+// as the product opens, and can ask one of them for it.
 @Composable
-fun StockCheckScreen(vm: StockCheckViewModel, onBack: () -> Unit) {
+fun StockCheckScreen(vm: StockCheckViewModel, onBack: () -> Unit, onAsk: () -> Unit = {}) {
     val q by vm.query.collectAsState()
     val matches by vm.matches.collectAsState()
     val counts by vm.variantCounts.collectAsState()
     val open by vm.open.collectAsState()
     val scan by vm.scanMode.collectAsState()
     val lastPull by vm.lastPull.collectAsState()
+    val many by vm.many.collectAsState()
+    val others by vm.others.collectAsState()
     // while this screen is open, a scanned barcode opens its product
     LaunchedEffect(Unit) { Scanner.codes.collect { vm.scanned(it) } }
 
@@ -169,7 +205,9 @@ fun StockCheckScreen(vm: StockCheckViewModel, onBack: () -> Unit) {
         }
         Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             Matches(q, matches, counts, open?.item?.id, Modifier.width(330.dp).fillMaxHeight()) { vm.show(it) }
-            Details(open, Modifier.weight(1f).fillMaxHeight())
+            Details(open, if (many) others else null, Modifier.weight(1f).fillMaxHeight(), onAgain = { vm.lookElsewhere() }) { branch, variant ->
+                open?.let { vm.askFor(branch, it.item.id, variant); onAsk() }
+            }
         }
     }
 }
@@ -203,8 +241,11 @@ private fun Matches(q: String, rows: List<ItemEntity>, counts: Map<String, Int>,
 
 // The product that is open: what it is, what the shop holds of it in all,
 // and a row for each of its variants with its code, its price and its stock.
+// others: what the other branches hold, or null for a shop with none. A row
+// that is tapped says which of them have it; the one that was scanned, and a
+// product with no variants, say so at once.
 @Composable
-private fun Details(p: ProductOpen?, modifier: Modifier) {
+private fun Details(p: ProductOpen?, others: StockCheckViewModel.Others?, modifier: Modifier, onAgain: () -> Unit, onAsk: (branch: String, variant: String) -> Unit) {
     Column(modifier.clip(RoundedCornerShape(18.dp)).background(V.Panel)) {
         if (p == null) {
             Hint(VI.List, "Stock will appear here", "Choose a product to see every size and colour.")
@@ -228,10 +269,18 @@ private fun Details(p: ProductOpen?, modifier: Modifier) {
                 T("in all, in this shop", 12.sp, 600, V.Text3)
             }
         }
+        // a product whose stock is not counted here is not counted anywhere
+        val elsewhere = others?.takeIf { p.counted }
+        val branches = (elsewhere as? StockCheckViewModel.Others.Known)?.branches
         Row(Modifier.fillMaxWidth().background(V.Well).padding(horizontal = 18.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
             T(if (p.variants.isEmpty()) "PRODUCT" else "VARIANT", 11.sp, 800, V.Text3, Modifier.weight(1f), spacing = 1.sp)
             T("PRICE", 11.sp, 800, V.Text3, Modifier.width(130.dp), align = TextAlign.End, spacing = 1.sp)
-            T("IN THIS SHOP", 11.sp, 800, V.Text3, Modifier.width(140.dp), align = TextAlign.End, spacing = 1.sp)
+            T("IN THIS SHOP", 11.sp, 800, V.Text3, Modifier.width(if (elsewhere == null) 140.dp else 110.dp), align = TextAlign.End, spacing = 1.sp)
+            if (elsewhere != null) T("OTHER BRANCHES", 11.sp, 800, V.Text3, Modifier.width(140.dp), align = TextAlign.End, spacing = 1.sp)
+        }
+        if (elsewhere is StockCheckViewModel.Others.No) Row(Modifier.fillMaxWidth().background(V.AmberWash).padding(start = 18.dp, end = 10.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            T("The other branches: ${elsewhere.why}", 13.sp, 600, V.AmberText, Modifier.weight(1f), lines = 2)
+            VBtn("Try again", height = 40.dp, pad = 14.dp, size = 14.sp) { onAgain() }
         }
         // one row for a product with no variants; else one for each of them,
         // the one that was scanned first
@@ -242,12 +291,14 @@ private fun Details(p: ProductOpen?, modifier: Modifier) {
         // each product opens at the top of its list, where a scanned variant
         // is: a keyed list would otherwise keep where it was scrolled to
         val list = rememberLazyListState()
+        var opened by remember(p) { mutableStateOf(if (p.variants.isEmpty()) "" else p.scanned) }
         LaunchedEffect(p) { list.scrollToItem(0) }
         LazyColumn(Modifier.fillMaxSize(), state = list) {
             items(rows, key = { it.id }) { r ->
                 val n = qtyOf(r.id)
                 val hit = p.scanned != null && r.id == p.scanned
-                Row(Modifier.fillMaxWidth().background(if (hit) V.RowOn else Color.Transparent).padding(horizontal = 18.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                val who = branches?.let { TransferForm.who(it, r.id) }
+                Row(Modifier.fillMaxWidth().background(if (hit) V.RowOn else Color.Transparent).clickable(enabled = who != null) { opened = if (opened == r.id) null else r.id }.padding(horizontal = 18.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             T(r.name, 15.sp, 700, modifier = Modifier.weight(1f, fill = false))
@@ -258,9 +309,32 @@ private fun Details(p: ProductOpen?, modifier: Modifier) {
                         if (r.codes.isNotEmpty()) T(r.codes, 12.sp, 500, V.Text3)
                     }
                     T(Money.format(r.price) + if (weighed) " /kg" else "", 15.sp, 600, V.Text2, Modifier.width(130.dp), align = TextAlign.End)
-                    T(if (p.counted) figure(n) else "Not counted", 16.sp, 800, if (p.counted) tone(n) else V.Text3, Modifier.width(140.dp), align = TextAlign.End)
+                    T(if (p.counted) figure(n) else "Not counted", 16.sp, 800, if (p.counted) tone(n) else V.Text3, Modifier.width(if (elsewhere == null) 140.dp else 110.dp), align = TextAlign.End)
+                    if (elsewhere != null) Column(Modifier.width(140.dp), horizontalAlignment = Alignment.End) {
+                        T(if (who == null) (if (elsewhere is StockCheckViewModel.Others.Asking) "…" else "–") else if (who.isEmpty()) "None" else LinePrice.qty(who.sumOf { it.qty }, weighed), 16.sp, 800, if (who.isNullOrEmpty()) V.Text3 else V.BlueText)
+                        if (!who.isNullOrEmpty()) T(if (who.size == 1) "in ${who[0].name}" else "in ${who.size} branches", 11.sp, 600, V.Text3)
+                    }
                 }
+                if (who != null && opened == r.id) Elsewhere(who, weighed) { branch -> onAsk(branch, r.id) }
                 Box(Modifier.fillMaxWidth().height(1.dp).background(V.RowLine))
+            }
+        }
+    }
+}
+
+// Which of the other branches have it, most first, with the number to ring and the way to ask them for it.
+@Composable
+private fun Elsewhere(who: List<TransferForm.Has>, weighed: Boolean, onAsk: (String) -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        if (who.isEmpty()) T("No other branch has any.", 13.sp, 500, V.Text2)
+        who.forEach { b ->
+            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(V.Well).padding(start = 12.dp, end = 6.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                    T(b.name, 14.sp, 700)
+                    if (b.phone != null) T(b.phone, 12.sp, 500, V.Text3)
+                }
+                T(LinePrice.qty(b.qty, weighed), 16.sp, 800, V.BlueText)
+                VBtn("Ask for it", height = 40.dp, pad = 14.dp, size = 14.sp) { onAsk(b.id) }
             }
         }
     }

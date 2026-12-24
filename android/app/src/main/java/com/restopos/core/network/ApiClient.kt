@@ -183,6 +183,25 @@ class ApiClient(baseUrl: String, private val auth: AuthClient, private val versi
             }
         }.body()
 
+    // What the other branches hold of a product (server 0163).
+    suspend fun otherStock(storeId: String, item: String): com.restopos.core.network.dto.BranchStockResponse =
+        authed(sync = true) { a ->
+            http.get("$functionUrl/stock/branches") {
+                header(HttpHeaders.Authorization, a)
+                parameter("storeId", storeId)
+                parameter("item", item)
+            }
+        }.body()
+
+    // This branch's transfers and requests: open ones, and those closed in the last two weeks.
+    suspend fun transfers(storeId: String): com.restopos.core.network.dto.TransferBoard =
+        authed(sync = true) { a ->
+            http.get("$functionUrl/transfers") {
+                header(HttpHeaders.Authorization, a)
+                parameter("storeId", storeId)
+            }
+        }.body()
+
     // One result per op, in order. Statuses: applied, rejected (with a code),
     // retry (transient: this op and every later one were not processed).
     suspend fun push(ops: List<OutboxOp>): List<OpResult> =

@@ -1,0 +1,16 @@
+{
+  "type": "transfer.receive",
+  "payload": {
+    "id": "transfer-1",
+    "lines": [
+      {
+        "line_id": "line-1",
+        "qty": 1500
+      },
+      {
+        "line_id": "line-2",
+        "qty": 1000
+      }
+    ]
+  }
+}

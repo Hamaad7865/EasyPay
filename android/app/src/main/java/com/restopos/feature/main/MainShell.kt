@@ -146,6 +146,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
@@ -212,6 +213,7 @@ class ShellViewModel @Inject constructor(
     private val mraLogin: com.restopos.core.mra.MraLogin,
     private val mraSender: com.restopos.core.mra.MraSender,
     private val sell: com.restopos.core.data.SellCheck,
+    private val transfers: com.restopos.core.data.Transfers,
     @ApplicationContext private val context: Context,
 ) : ViewModel() {
     val screen = MutableStateFlow(Screen.Floor)
@@ -338,6 +340,13 @@ class ShellViewModel @Inject constructor(
             )
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), Badges())
+
+    // What waits for someone in this shop from the other branches: a box to receive, or a branch to answer. A shop
+    // with one branch never asks; one with more asks as the till opens and every five minutes, and says nothing when
+    // there is no connection: the count is then as it was.
+    val fromBranches: StateFlow<Int> = combine(transfers.board, store) { b, s -> com.restopos.core.data.TransferForm.waiting(b, s) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
+    init { viewModelScope.launch { transfers.many.collectLatest { many -> while (many) { transfers.load(); delay(5 * 60_000L) } } } }
 
     // who can take over the till from the side menu: everyone with a PIN
     val team: StateFlow<List<StaffMember>> = store.flatMapLatest { s -> if (s == null) emptyFlow() else staffRepo.staff(s).map { list -> list.filter { it.hasPin } } }
@@ -540,6 +549,7 @@ fun MainShell(
     val screen by shell.screen.collectAsState()
     val user by shell.user.collectAsState()
     val badges by shell.badges.collectAsState()
+    val fromBranches by shell.fromBranches.collectAsState()
     val assigning by shell.assigning.collectAsState()
     val needsSignIn by shell.needsSignIn.collectAsState()
     val pending by shell.pending.collectAsState()
@@ -659,6 +669,8 @@ fun MainShell(
             ) {
                 Box(Modifier.size(48.dp).press { drawer = true }.clip(RoundedCornerShape(12.dp)).background(V.Panel), contentAlignment = Alignment.Center) {
                     VIcon(VI.Menu, 22.dp, V.Text)
+                    // Stock is in the side menu: what waits there shows on its key
+                    if (retail && fromBranches > 0) Box(Modifier.align(Alignment.TopEnd)) { Badge(fromBranches, V.Red, 18.dp) }
                 }
                 Wordmark(name = !tight)
                 // the service screens, straight on the bar: the lit one on a pill that slides to whichever is tapped
@@ -767,7 +779,7 @@ fun MainShell(
                     Screen.Labels -> LabelsScreen(labels)
                     // what arrived in a delivery goes on to Print labels, as one product does from Products & stock
                     Screen.Stock -> { val vm: com.restopos.feature.stock.StockViewModel = hiltViewModel(); com.restopos.feature.stock.StockScreen(vm, date, onLabels = { rows -> labels.fill(rows); shell.go(Screen.Labels) }) }
-                    Screen.StockCheck -> { val vm: StockCheckViewModel = hiltViewModel(); StockCheckScreen(vm, onBack = { shell.go(Screen.Sell) }) }
+                    Screen.StockCheck -> { val vm: StockCheckViewModel = hiltViewModel(); StockCheckScreen(vm, onBack = { shell.go(Screen.Sell) }, onAsk = { shell.go(Screen.Stock) }) }
                     Screen.Takeaway -> { val vm: BoardViewModel = hiltViewModel(); BoardScreen(vm, onOrder = { shell.go(Screen.Order) }, onPay = { shell.go(Screen.Pay) }) }
                     Screen.Kitchen -> { val vm: KdsViewModel = hiltViewModel(); KdsScreen(vm) }
                     Screen.Bookings -> { val vm: BookingsViewModel = hiltViewModel(); BookingsScreen(vm, serviceLine, onAssign = { b -> b.area?.let { floor.pickZone(it) }; shell.assign(b) }, onSeated = { shell.go(Screen.Order) }) }
@@ -789,7 +801,7 @@ fun MainShell(
                 }
             }
         }
-        SideMenu(drawer, shell, lit, badges, user, lang, retail, premium, onGo = go, onLock = { drawer = false; onLock() }, onClose = { drawer = false })
+        SideMenu(drawer, shell, lit, badges, fromBranches, user, lang, retail, premium, onGo = go, onLock = { drawer = false; onLock() }, onClose = { drawer = false })
         DueBannerHost(shell, onOpen = { go(Screen.Takeaway) })
         ToastHost()
     }
@@ -868,7 +880,7 @@ private fun UpdateSheet(u: Update, onDismiss: () -> Unit, onFetch: () -> Unit, o
 // flicked shut, it closes; otherwise it comes back out.
 @Composable
 private fun SideMenu(
-    open: Boolean, shell: ShellViewModel, lit: Screen, badges: Badges, user: StaffMember?, lang: String, retail: Boolean, premium: Boolean,
+    open: Boolean, shell: ShellViewModel, lit: Screen, badges: Badges, fromBranches: Int, user: StaffMember?, lang: String, retail: Boolean, premium: Boolean,
     onGo: (Screen) -> Unit, onLock: () -> Unit, onClose: () -> Unit,
 ) {
     val wide = with(LocalDensity.current) { 340.dp.toPx() }
@@ -912,7 +924,7 @@ private fun SideMenu(
             if (retail) {
                 // a shop: the same places as along the top, and the cash drawer
                 Spacer(Modifier.height(4.dp))
-                (SHOP + SHOP_BACK).forEach { n -> Entry(n, lit == n.screen, 0, V.Red) { onGo(n.screen) } }
+                (SHOP + SHOP_BACK).forEach { n -> Entry(n, lit == n.screen, if (n.screen == Screen.Stock) fromBranches else 0, V.Red) { onGo(n.screen) } }
             } else {
                 Caps(L.service, modifier = Modifier.padding(start = 12.dp, top = 8.dp, bottom = 6.dp))
                 service(premium).forEach { n ->

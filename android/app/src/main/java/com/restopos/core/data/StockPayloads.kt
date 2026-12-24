@@ -63,6 +63,37 @@ object StockPayloads {
         })
     }.approved(approvedBy)
 
+    // ---- stock between branches (server 0163) ----
+    // One line a product, and no cost: it moves at what it cost the branch that sends it.
+    private fun counted(of: List<DocLines.Line>) = buildJsonArray {
+        DocLines.merged(of).forEach { l -> add(buildJsonObject { put("item_id", l.item); put("variant_id", l.variant); put("qty", l.qty) }) }
+    }
+
+    // transfer.ask: this branch asks another, and nothing moves.
+    fun transferAsk(p: TransferForm.Paper, store: String, approvedBy: String?): JsonObject = buildJsonObject {
+        put("id", p.id); put("store_id", store); put("from_store_id", p.other.orEmpty()); put("note", p.note.trim())
+        put("lines", counted(p.lines))
+    }.approved(approvedBy)
+
+    // transfer.send: it leaves this branch now, on its own or as the answer to a request.
+    fun transferSend(p: TransferForm.Paper, store: String, approvedBy: String?): JsonObject = buildJsonObject {
+        put("id", p.id); put("store_id", store); put("to_store_id", p.other.orEmpty()); put("request_id", p.request.orEmpty()); put("note", p.note.trim())
+        put("lines", counted(p.lines))
+    }.approved(approvedBy)
+
+    // transfer.receive: what arrived of each line, every line named.
+    fun transferReceive(id: String, got: List<Pair<String, Int>>, approvedBy: String?): JsonObject = buildJsonObject {
+        put("id", id)
+        put("lines", buildJsonArray { got.forEach { (line, qty) -> add(buildJsonObject { put("line_id", line); put("qty", qty) }) } })
+    }.approved(approvedBy)
+
+    fun transferCancel(id: String, approvedBy: String?): JsonObject = buildJsonObject { put("id", id) }.approved(approvedBy)
+
+    // transfer.ask_close: "declined" by the branch that was asked, "cancelled" by the one that asked.
+    fun transferAskClose(id: String, how: String, why: String, approvedBy: String?): JsonObject = buildJsonObject {
+        put("id", id); put("how", how); put("why", why.trim())
+    }.approved(approvedBy)
+
     // delivery.receive. With an order the supplier is the order's, and none is sent.
     fun deliveryReceive(d: DeliveryForm.Delivery, store: String, approvedBy: String?): JsonObject = buildJsonObject {
         put("id", d.id); put("store_id", store); put("order_id", d.order.orEmpty()); put("supplier_id", if (d.order != null) "" else d.supplier.orEmpty())

@@ -1,4 +1,4 @@
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import { Pool } from "pg";
 import { attachDatabasePool } from "@neon/functions";
 import { createRemoteJWKSet, jwtVerify } from "jose";
@@ -645,6 +645,42 @@ app.get("/sync/pull", async (c) => {
     return c.json({ error: "pull failed" }, syncFailure("pull", err));
   }
 });
+
+// What a till asks of the other branches (migration 0163), when a screen that shows it opens; none of it is pulled.
+//   /stock/branches?storeId&item   what each other branch holds of a product: how many, never what it cost
+//   /transfers?storeId             what is on its way to this branch or from it, and what is asked, with their lines
+// A till with its key asks for the store it was set up in, a login for a branch it works at. Changing any of it goes
+// through /sync/push (transfer.send, transfer.receive, transfer.cancel, transfer.ask, transfer.ask_close).
+async function forBranch(c: Context, what: string, sql: string, more: string[]): Promise<Response> {
+  let auth: Authed;
+  try {
+    auth = await requireTill(c.req.raw);
+  } catch (res) {
+    return res as Response;
+  }
+  const storeId = c.req.query("storeId") ?? "";
+  if (!UUID.test(storeId)) return c.json({ error: "storeId required" }, 400);
+  if (auth.storeId && auth.storeId.toLowerCase() !== storeId.toLowerCase()) return c.json({ error: "a till asks for its own store" }, 400);
+  try {
+    const out = await asTenant<{ ok: boolean; r: unknown }>(auth.tenantId, async (q) => {
+      const may = (await q(`select exists (select 1 from stores where id = $1::uuid and deleted_at is null) and ($3::boolean or works_at($2::uuid, $1::uuid)) as ok`, [storeId, auth.employeeId, !!auth.storeId])).rows[0] as { ok: boolean };
+      return may.ok ? [{ ok: true, r: (await q(sql, [storeId, ...more])).rows[0].r }] : [{ ok: false, r: null }];
+    });
+    // not a 403: to a till that means its key was ended, and it would drop it
+    if (!out[0].ok) return c.json({ error: "not a branch you work at" }, 400);
+    return c.json(out[0].r as Record<string, unknown>);
+  } catch (err) {
+    return c.json({ error: `${what} could not be read` }, syncFailure(what, err));
+  }
+}
+
+app.get("/stock/branches", (c) => {
+  const item = c.req.query("item") ?? "";
+  if (!UUID.test(item)) return c.json({ error: "item required" }, 400);
+  return forBranch(c, "the other branches' stock", `select jsonb_build_object('branches', till_other_stock($1::uuid, $2::uuid)) as r`, [item]);
+});
+
+app.get("/transfers", (c) => forBranch(c, "the transfers", `select till_transfers($1::uuid) as r`, []));
 
 // A picture of a product or of a variant (migration 0143), fetched once by a
 // till whose pull named it in items.picture_id or item_variants.picture_id:

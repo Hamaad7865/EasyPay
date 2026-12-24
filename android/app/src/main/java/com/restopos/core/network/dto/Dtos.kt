@@ -169,3 +169,68 @@ data class SimpleRow(
     @SerialName("deleted_at") val deletedAt: String? = null,
     @SerialName("server_seq") val serverSeq: Long? = null,
 )
+
+// --- The other branches (server 0163): asked when a screen that shows them opens, never pulled ---
+// What one branch holds of a product: a figure for each line of it that is not nothing. variantId null: the product itself.
+@Serializable
+data class BranchLevel(@SerialName("variant_id") val variantId: String? = null, val qty: Int = 0)
+
+@Serializable
+data class BranchStock(val id: String, val name: String, val address: String? = null, val phone: String? = null, val levels: List<BranchLevel> = emptyList())
+
+@Serializable
+data class BranchStockResponse(val branches: List<BranchStock> = emptyList())
+
+@Serializable
+data class BranchRow(val id: String, val name: String, val address: String? = null, val phone: String? = null)
+
+// received: what arrived of it, once it has; null while it is on its way
+@Serializable
+data class TransferLineRow(
+    val id: String,
+    @SerialName("item_id") val itemId: String,
+    @SerialName("variant_id") val variantId: String? = null,
+    val name: String = "",
+    val variant: String? = null,
+    val qty: Int = 0,
+    val received: Int? = null,
+)
+
+@Serializable
+data class TransferRow(
+    val id: String,
+    val number: String,
+    val status: String,
+    @SerialName("from_store") val fromStore: String,
+    @SerialName("to_store") val toStore: String,
+    @SerialName("from_name") val fromName: String = "",
+    @SerialName("to_name") val toName: String = "",
+    val note: String? = null,
+    val at: String? = null,
+    val by: String? = null,
+    val lines: List<TransferLineRow> = emptyList(),
+)
+
+// What one branch asked another for. for: who needs it; from: who was asked.
+@Serializable
+data class StockRequestRow(
+    val id: String,
+    val number: String,
+    val status: String,
+    @SerialName("for_store") val forStore: String,
+    @SerialName("from_store") val fromStore: String,
+    @SerialName("for_name") val forName: String = "",
+    @SerialName("from_name") val fromName: String = "",
+    val note: String? = null,
+    val answer: String? = null,
+    val at: String? = null,
+    val by: String? = null,
+    val lines: List<TransferLineRow> = emptyList(),
+)
+
+@Serializable
+data class TransferBoard(
+    val branches: List<BranchRow> = emptyList(),
+    val transfers: List<TransferRow> = emptyList(),
+    val requests: List<StockRequestRow> = emptyList(),
+)

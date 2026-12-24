@@ -1,0 +1,22 @@
+{
+  "type": "transfer.send",
+  "payload": {
+    "id": "transfer-1",
+    "store_id": "store-1",
+    "to_store_id": "store-2",
+    "request_id": "request-1",
+    "note": "With the driver",
+    "lines": [
+      {
+        "item_id": "item-1",
+        "variant_id": "",
+        "qty": 2000
+      },
+      {
+        "item_id": "item-2",
+        "variant_id": "variant-1",
+        "qty": 1000
+      }
+    ]
+  }
+}
