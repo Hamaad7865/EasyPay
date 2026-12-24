@@ -102,17 +102,7 @@ and sends the parts on (Adjust stock). Any other branch sees only its own purcha
 until something has arrived; after that, branch by branch. Two people sending the same delivery on at once: the second
 is refused (`split-changed`), since the page says how many transfers it had seen.
 
-## 10. Checked by
-
-`db/tests/many-branches.test.cjs` (twenty branches; every back office page, found on the disk, opened as one branch's
-manager), `db/tests/multi-branch.test.cjs`, `db/tests/till-transfers.test.cjs` and the till's `TransferFormTest` (the same
-example payloads), `db/tests/bulk-orders.test.cjs`, `web/lib/bulk.test.mjs`, `web/lib/restock-plan.test.mjs`,
-`web/lib/nav.test.mjs`.
-
-To put live: apply 0160 to 0163 first, then the till API (`hello.ts`), then the web app; the till's screens come with the
-next APK. An older till keeps working.
-
-## 11. Reports for one till, or for all of them
+## 10. Reports for one till, or for all of them
 
 Beside the Branch at the top of a report there is a Till: All tills, or one. It lists the tills of the branch picked;
 under All branches, every till, branch by branch. A till that was removed is still offered, after the others, when it
@@ -133,3 +123,14 @@ What a till's figures hold: the receipts made on it. A deposit or an account pay
 the till that took the money. In the Sales journal money goes with the sale it paid, wherever it was paid, so that its
 sections agree and the tills add up. A spell on a time card is the till's where it was clocked in. Invoices are made in
 the back office, so no till has them: they are in All tills alone.
+
+## 11. Checked by
+
+`db/tests/many-branches.test.cjs` (twenty branches; every back office page, found on the disk, opened as one branch's
+manager), `db/tests/multi-branch.test.cjs`, `db/tests/till-transfers.test.cjs` and the till's `TransferFormTest` (the same
+example payloads), `db/tests/bulk-orders.test.cjs`, `web/lib/bulk.test.mjs`, `web/lib/restock-plan.test.mjs`,
+`web/lib/nav.test.mjs`,
+`db/tests/report-tills.test.cjs` and `web/lib/tills.test.mjs` (each till alone on every report, and the tills together).
+
+To put live: apply 0160 to 0163 first, then the till API (`hello.ts`), then the web app; the till's screens come with the
+next APK. An older till keeps working.
