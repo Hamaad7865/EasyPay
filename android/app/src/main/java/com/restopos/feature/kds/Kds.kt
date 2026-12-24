@@ -133,9 +133,10 @@ class KdsViewModel @Inject constructor(
         val stations = Routing.stations(ticked.values, printers, PosSettings.parse(settings).onePrinter)
         val catOf = HashMap<String, String?>()
         val mods = kitchenModsOf(db, lines.map { it.id }, " × ")
-        // some of a line taken off after it was paid (Kitchen.stopped): the card says what is left to make
+        // Some of a line taken off after it was paid (Kitchen.stopped): the card says what is left to make.
+        // All of it given back and still on its ticket is one the kitchen was not told to stop: it stays as it is.
         val back = lines.filter { it.paid }.map { it.id }.takeIf { it.isNotEmpty() }?.let { ids -> ids.chunked(800).flatMap { db.service().givenBack(it, since) } }.orEmpty().associate { it.line_id to it.total.toInt() }
-        val rows = service.describe(lines).mapNotNull { it.less(back[it.line.id] ?: 0) }.groupBy({ it.line.kds_id }) { l ->
+        val rows = service.describe(lines).map { it.less(back[it.line.id] ?: 0) ?: it }.groupBy({ it.line.kds_id }) { l ->
             val cat = l.line.item_id?.let { id -> catOf.getOrPut(id) { db.catalog().item(id)?.category_id } }
             KdsLine(l.line.id, l.units, l.line.name_snapshot, kitchenDetail(mods[l.line.id].orEmpty(), l.line.note), l.line.kitchen_done, stations = Routing.stationsFor(ticked[cat], stations))
         }

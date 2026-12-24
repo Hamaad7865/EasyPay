@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -85,6 +86,10 @@ fun DayReceiptsScreen(vm: DayReceiptsViewModel, papers: ReceiptsViewModel, onOrd
     val filter by vm.filter.collectAsState()
     var asking by remember { mutableStateOf<Asking?>(null) }
     LaunchedEffect(Unit) { vm.load() }
+    // The newest is always in sight: a search let go of, another day or a new
+    // receipt starts the list at its top (it would keep the row it was on).
+    val list = rememberLazyListState()
+    LaunchedEffect(rows.firstOrNull()?.id, rows.size) { list.scrollToItem(0) }
 
     Row(Modifier.fillMaxSize().padding(14.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
         Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -123,18 +128,19 @@ fun DayReceiptsScreen(vm: DayReceiptsViewModel, papers: ReceiptsViewModel, onOrd
                 if (ui.loaded && rows.isEmpty()) {
                     Column(Modifier.weight(1f).fillMaxWidth().padding(24.dp), Arrangement.spacedBy(4.dp, Alignment.CenterVertically), Alignment.CenterHorizontally) {
                         val day = if (ui.back == 0) "today" else "that day"
-                        T(if (q.isNotBlank()) "No receipt $day for “${q.trim()}”" else if (filter != "all") "None of these $day" else "No receipts $day yet", 16.sp, 700, lines = 2, align = TextAlign.Center)
+                        T(if (q.isNotBlank()) "No receipt $day for “${q.trim()}”" else if (filter != "all") "None of these $day" else if (ui.own) "None of yours $day yet" else "No receipts $day yet", 16.sp, 700, lines = 2, align = TextAlign.Center)
                         T(
                             when {
                                 q.isNotBlank() && ui.back == 0 && !ui.oldest -> "Customer numbers start again at 01 each day. An earlier day is behind the arrow."
                                 q.isNotBlank() -> "Try the customer number, the table, or the end of the receipt number."
                                 filter != "all" -> "All shows every receipt of the day."
+                                ui.own -> "You see the orders you opened or were paid for. Someone who may see all receipts has the rest."
                                 else -> "A receipt shows here as soon as an order is paid."
                             },
                             14.sp, 500, V.Text2, lines = 2, align = TextAlign.Center,
                         )
                     }
-                } else LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
+                } else LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list) {
                     items(rows, key = { it.id }) { r -> Line(r, r.id == open?.row?.id, vm.time(r.time)) { vm.choose(r.id) } }
                 }
                 Row(Modifier.fillMaxWidth().background(V.PanelFoot).padding(horizontal = 18.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {

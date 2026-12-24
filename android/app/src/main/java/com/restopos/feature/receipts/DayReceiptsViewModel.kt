@@ -188,12 +188,18 @@ class DayReceiptsViewModel @Inject constructor(
     fun choose(id: String) { chosen.value = id }
 
     // A receipt asked for from another screen (Reports): its day, with it
-    // open. A refund opens the sale it was made on.
-    fun find(id: String) { asked = true; viewModelScope.launch { show(id) } }
-    private suspend fun show(id: String) {
-        val r = db.ops().receipt(id) ?: return go(0)
-        val sale = r.refund_of?.let { db.ops().receipt(it) } ?: r
+    // open. A refund opens the sale it was made on. orElse: one this list
+    // does not hold (another till's, or a sale that is not on this tablet).
+    fun find(id: String, orElse: () -> Unit) { asked = true; viewModelScope.launch { show(id, orElse) } }
+    private suspend fun show(id: String, orElse: () -> Unit) {
+        val r = db.ops().receipt(id)
+        val sale = r?.refund_of?.let { db.ops().receipt(it) } ?: r
         query.value = ""; filter.value = "all"
+        if (sale == null || sale.type != "sale" || sale.device_id != session.deviceId() || sale.store_id != session.storeId() || !staff.can("receipts.view_all")) {
+            chosen.value = null
+            go(0)
+            return orElse()
+        }
         chosen.value = sale.id
         go(ReceiptDay.holding(closes(session.deviceId() ?: return), sale.device_time))
     }

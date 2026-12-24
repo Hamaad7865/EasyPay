@@ -668,6 +668,8 @@ fun MainShell(
         // keys is longer than the screen is wide. The keys are then closer set and the logo is its
         // mark without the name, so that every key is on the bar; one more than fits still scrolls.
         val tight = bar.size > 4 && LocalConfiguration.current.screenWidthDp < 1280
+        // a restaurant with Premium has seven: only their words then, or the last would be out of sight
+        val words = tight && bar.size > 6
         Column(Modifier.fillMaxSize()) {
             Row(
                 Modifier.fillMaxWidth().height(64.dp).background(V.Header)
@@ -686,7 +688,7 @@ fun MainShell(
                         val n = bar[i]
                         val count = when (n.screen) { Screen.Takeaway -> badges.takeaway; Screen.Kitchen -> badges.kitchen; Screen.Bookings -> badges.bookings; else -> 0 }
                         Row(m.height(42.dp).padding(horizontal = if (tight) 10.dp else 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if (tight) 6.dp else 8.dp)) {
-                            VIcon(n.icon, 19.dp, if (onPill) V.OnText else V.Text2)
+                            if (!words) VIcon(n.icon, 19.dp, if (onPill) V.OnText else V.Text2)
                             T(n.label(), 15.sp, 700, if (onPill) V.OnText else V.Text2)
                             if (count > 0) Badge(count, when (n.screen) { Screen.Takeaway -> V.Red; Screen.Kitchen -> V.Blue; else -> Color(0xFF6243C8) })
                             // ready to hand over: one more each time the kitchen bumps a takeaway
@@ -794,7 +796,7 @@ fun MainShell(
                     Screen.Orders -> Box(Modifier.padding(top = 12.dp)) { OrdersScreen(onOpen = { shell.go(Screen.Order) }) }
                     Screen.Today -> { val vm: TodayViewModel = hiltViewModel(); TodayScreen(vm, if (retail) date else serviceLine, onReports = { shell.go(Screen.Reports) }) }
                     // the till's own reports, for a period: a receipt tapped in one opens where receipts are
-                    Screen.Reports -> { val vm: com.restopos.feature.reports.ReportsViewModel = hiltViewModel(); com.restopos.feature.reports.ReportsScreen(vm, onReceipt = { id -> if (retail) receipts.showId(id) else dayReceipts.find(id); shell.go(Screen.Receipts) }) }
+                    Screen.Reports -> { val vm: com.restopos.feature.reports.ReportsViewModel = hiltViewModel(); com.restopos.feature.reports.ReportsScreen(vm, onReceipt = { id -> if (retail) receipts.showId(id) else dayReceipts.find(id) { receipts.showId(id) }; shell.go(Screen.Receipts) }) }
                     Screen.Menu -> { val vm: MenuViewModel = hiltViewModel(); MenuStockScreen(vm) }
                     Screen.Cash -> { val vm: CashViewModel = hiltViewModel(); CashScreen(vm, onOpenPeriod = onOpenPeriod, onClosed = onLock, onOrder = { shell.go(if (retail) Screen.Sell else Screen.Order) }) }
                     Screen.Receipts -> if (retail) Box(Modifier.padding(top = 12.dp)) { ReceiptsScreen(receipts, onExchange = { shell.go(Screen.Sell) }) }
