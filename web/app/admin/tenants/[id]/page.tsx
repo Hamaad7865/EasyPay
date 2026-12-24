@@ -8,7 +8,9 @@ import { isOffline } from "@/lib/plan";
 import { adminMessage, PREMIUM_MRA, requirePlatformAdmin } from "@/lib/platform";
 import { asMra, mraNotice, type ChecklistLine } from "@/lib/mra";
 import { loginForRestaurant, passwordProblem, removeLogin, setLoginPassword } from "@/lib/platform-auth";
+import { storeLines } from "@/lib/store-lines";
 import { AS_COOKIE, AS_PATH, adminInside } from "@/lib/tenant";
+import type { StoresAnswer } from "./many-stores";
 import type { CodeAnswer, TabletCode } from "./tablets";
 import type { MraConnection } from "./mra";
 import { type Audit, type Login, type Setup, type Store, type Tenant, TenantView, type Till } from "./view";
@@ -325,30 +327,23 @@ async function addStore(formData: FormData) {
   back(tenantId, "notice", "Store added. Whoever works at every store works at it too.");
 }
 
-// Many stores at once (platform.add_stores, 0162): a line each, "Name, CODE". A line with no code is given the next
-// free one, S2, S3 and so on. All of them are added or none.
-async function addStores(formData: FormData) {
+// Many stores at once (platform.add_stores, 0164): a line each, its name, code, address and phone, read as the page
+// showed them (lib/store-lines.ts). All of them are added or none, and a refusal leaves the list in its box.
+async function addStores(_was: StoresAnswer, formData: FormData): Promise<StoresAnswer> {
   "use server";
   const { adminId, tenantId } = await tenantOf(formData);
-  const lines = String(formData.get("stores") ?? "").split("\n").map((l) => l.trim()).filter(Boolean);
-  if (lines.length === 0) back(tenantId, "error", "Type a store on each line, as: Rose Hill, RH");
-  const taken = new Set(((await db().query(`select code from stores where tenant_id = $1`, [tenantId])).rows as { code: string }[]).map((r) => r.code));
-  const typed = lines.map((l) => {
-    const at = l.search(/[,;\t][^,;\t]*$/);
-    return at < 0 ? { name: l, code: "" } : { name: l.slice(0, at).trim(), code: l.slice(at + 1).trim().toUpperCase() };
-  });
-  for (const t of typed) if (t.code) taken.add(t.code);
-  let next = 2;
-  for (const t of typed) {
-    if (t.code) continue;
-    while (taken.has(`S${next}`)) next++;
-    t.code = `S${next++}`;
-  }
+  const taken = ((await db().query(`select code from stores where tenant_id = $1`, [tenantId])).rows as { code: string }[]).map((r) => r.code);
+  const typed = storeLines(String(formData.get("stores") ?? ""), taken);
+  if (typed.length === 0) return { error: "Type a store on each line, as: Rose Hill, RH" };
+  const wrong = typed.find((s) => s.error);
+  if (wrong) return { error: `Line ${wrong.line} (${wrong.name}): ${wrong.error} None of them was added.` };
   try {
-    await db().query(`select platform.add_stores($1, $2, $3::jsonb)`, [adminId, tenantId, JSON.stringify(typed)]);
+    await db().query(`select platform.add_stores($1, $2, $3::jsonb)`, [
+      adminId, tenantId, JSON.stringify(typed.map(({ name, code, address, phone }) => ({ name, code, address, phone }))),
+    ]);
   } catch (e) {
     const bad = /^bad-line:(\d+):(.+)$/.exec(e instanceof Error ? e.message : "");
-    back(tenantId, "error", bad ? `Line ${bad[1]} (${typed[Number(bad[1]) - 1]?.name ?? ""}): ${adminMessage(new Error(bad[2]))} None of them was added.` : adminMessage(e));
+    return { error: bad ? `Line ${bad[1]} (${typed[Number(bad[1]) - 1]?.name ?? ""}): ${adminMessage(new Error(bad[2]))} None of them was added.` : adminMessage(e) };
   }
   revalidatePath(`/admin/tenants/${tenantId}`);
   back(tenantId, "notice", `${typed.length} ${typed.length === 1 ? "store" : "stores"} added. Whoever works at every store works at them too.`);

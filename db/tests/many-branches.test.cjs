@@ -47,6 +47,14 @@ const two = (n) => String(n).padStart(2, '0');
     check('A2 nineteen branches are added at once', r.rows?.[0]?.n === N - 1, r.error);
     const order = (await c.query(`select name from stores where tenant_id = $1 order by created_at, id`, [tid])).rows.map((x) => x.name);
     check('A2 and stay in the order they were typed', order.join() === [...order].sort().join(), order.join());
+    // with an address and a phone (0164); this suite's account keeps its twenty, so these are taken back
+    await c.query('savepoint addresses');
+    r = await attempt(() => c.query(`select platform.add_stores($1,$2,$3::jsonb) as n`, [admin, tid, JSON.stringify([
+      { name: 'Rose Hill', code: 'RH', address: ' 12, Royal Road\nRose Hill ', phone: '464 1234' }, { name: 'Curepipe', code: 'CPE', address: ' ', phone: '' }])]));
+    const placed = (await c.query(`select address, phone from stores where tenant_id = $1 and code in ('RH', 'CPE') order by created_at, id`, [tid])).rows;
+    check('A2 a branch is added with its address and phone', r.rows?.[0]?.n === 2 && placed[0].address === '12, Royal Road\nRose Hill' && placed[0].phone === '464 1234', r.error ?? JSON.stringify(placed));
+    check('A2 and one with none has none, and prints the business\'s', placed[1]?.address === null && placed[1]?.phone === null, JSON.stringify(placed));
+    await c.query('rollback to savepoint addresses');
     r = await attempt(() => c.query(`select platform.add_stores($1,$2,$3::jsonb) as n`, [id(), tid, JSON.stringify([{ name: 'X', code: 'X1' }])]));
     check('A3 only by a platform admin', !!r.error, 'no error');
     const shops = (await c.query(`select id, name from stores where tenant_id = $1 order by name`, [tid])).rows;

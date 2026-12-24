@@ -55,8 +55,11 @@ for. What no branch has goes on the reorder list for suppliers. One branch's reo
 
 - Insights, Branches: the branches side by side: sales, stock value, what is low, what is on its way, tills not seen.
 - With more than six branches, a stock table opens a line onto its branches instead of drawing a column for each.
-- /admin: stores added many at once ("Name, CODE" on each line, all or none), a new login made for one store, and
-  where any login works.
+- /admin: stores added many at once, a new login made for one store, and where any login works.
+- A line of that list is a store's name, code, address and phone (0164, `web/lib/store-lines.ts`), typed with commas or
+  pasted as columns from a spreadsheet. Only the name is needed. What was read of each line is shown before anything is
+  added, a line that cannot be says why, and all of them are added or none. Stores that are there already are not
+  changed by it: their addresses are in Company details.
 
 ## 7. Not done
 
@@ -132,8 +135,8 @@ the back office, so no till has them: they are in All tills alone.
 `db/tests/many-branches.test.cjs` (twenty branches; every back office page, found on the disk, opened as one branch's
 manager), `db/tests/multi-branch.test.cjs`, `db/tests/till-transfers.test.cjs` and the till's `TransferFormTest` (the same
 example payloads), `db/tests/bulk-orders.test.cjs`, `web/lib/bulk.test.mjs`, `web/lib/restock-plan.test.mjs`,
-`web/lib/nav.test.mjs`,
+`web/lib/nav.test.mjs`, `web/lib/store-lines.test.mjs`,
 `db/tests/report-tills.test.cjs` and `web/lib/tills.test.mjs` (each till alone on every report, and the tills together).
 
-To put live: apply 0160 to 0163 first, then the till API (`hello.ts`), then the web app; the till's screens come with the
+To put live: apply 0160 to 0164 first, then the till API (`hello.ts`), then the web app; the till's screens come with the
 next APK. An older till keeps working.

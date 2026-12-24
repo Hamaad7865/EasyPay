@@ -1941,6 +1941,13 @@ button[aria-busy="true"]::after {
 /* a store's name, above its tills */
 .bo-main tr.adm-group td, .bo-main tbody tr.adm-group:hover td { padding-top: 9px; padding-bottom: 9px; background: var(--surface-2); font-weight: 600; }
 .adm-group .chip { margin-left: 8px; }
+/* many stores at once: the box, and what was read of it */
+.many-stores { padding: 0 20px 14px; }
+.many-stores > summary { cursor: pointer; }
+.many-stores form { margin-top: 10px; }
+.many-stores .field { max-width: none; }
+.many-stores .adm-scroll { margin: 4px 0 12px; border: 1px solid var(--line); border-radius: 10px; }
+.many-stores-foot { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px; }
 .bo-main .adm-note { margin: 0; padding: 12px 20px; border-top: 1px solid var(--line); color: var(--ink3); font-size: 12.5px; }
 .adm-part + .adm-part { margin-top: 18px; padding-top: 18px; border-top: 1px solid var(--line); }
 .adm-part > strong { display: block; margin-bottom: 8px; font-size: 13.5px; }
