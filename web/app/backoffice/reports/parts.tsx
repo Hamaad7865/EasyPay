@@ -21,6 +21,8 @@ export function ReportFilters({
   return (
     <Go className="filters no-print" action={path}>
       {children}
+      {/* the till picked at the top stays picked (till-picker.tsx) */}
+      {f.till && <input type="hidden" name="till" value={f.till} />}
       <label>
         From
         <input type="date" name="from" defaultValue={f.from} />

@@ -10,8 +10,10 @@ import { activeFilters, parseParams, toQuery } from "@/lib/journal-params";
 import { whatsappNumber } from "@/lib/receipt-doc";
 import { UUID } from "@/lib/action";
 import { pickedOf } from "@/lib/branch";
+import { tillOf } from "@/lib/tills";
 import { Card, one, PageHead, type Search } from "../../ui";
 import { BranchPicker } from "../../branch-picker";
+import { TillPicker } from "../../till-picker";
 import { Stat } from "../parts";
 import { type Line, type Sale, Payments } from "./payments";
 import { JournalBar } from "./bar";
@@ -41,21 +43,25 @@ export default async function SalesJournal({ searchParams }: { searchParams: Sea
     const br = (await pickedOf(l.stores))?.id ?? null;
     const t = (await c.query(`select name, plan from tenants where id = $1`, [ctx.tenantId])).rows[0] as { name: string; plan: string | null };
     const now = today(l.tz);
-    const { range: { from, to }, cmp, filters } = parseParams(sp, now);
-    if (!ok || !hasPremium(t.plan)) return { ok, offline: !hasPremium(t.plan), s, now, from, to, cmp, filters, t, l, br };
-    const data = await journalData(c, ctx.tenantId, from, to, shop, br);
+    const { range: { from, to }, cmp, filters: asked } = parseParams(sp, now);
+    // a till of the branch picked, or every till
+    const till = tillOf(sp, l.tills, br);
+    const filters = { ...asked, device: till ?? undefined };
+    if (!ok || !hasPremium(t.plan)) return { ok, offline: !hasPremium(t.plan), s, now, from, to, cmp, filters, t, l, br, till };
+    const data = await journalData(c, ctx.tenantId, from, to, shop, br, till);
     const label = shop ? `Sales [${t.name}]` : undefined;
     const j = buildJournal({ ...data, filters, shopLabel: label });
     const range = compareRange(cmp, { from, to });
-    const prior = range ? buildJournal({ ...(await journalData(c, ctx.tenantId, range.from, range.to, shop, br)), filters, shopLabel: label }) : null;
+    const prior = range ? buildJournal({ ...(await journalData(c, ctx.tenantId, range.from, range.to, shop, br, till)), filters, shopLabel: label }) : null;
     // a receipt pressed on: its paper opens over the journal
     const askedReceipt = one(sp.receipt);
     const opened = UUID.test(askedReceipt) ? await openReceipt(c, ctx.tenantId, askedReceipt, s, l.stores, shop) : null;
-    return { ok, offline: false, s, now, from, to, cmp, filters, t, l, br, j, prior, range, data, opened, askedReceipt };
+    return { ok, offline: false, s, now, from, to, cmp, filters, t, l, br, till, j, prior, range, data, opened, askedReceipt };
   });
   const head = (
     <PageHead title="Sales journal" lede="One period's takings, broken down by sale method, tax, payment, category and person, every part adding up to the same money received.">
       <BranchPicker all={d.l.stores} picked={d.br} />
+      <TillPicker all={d.l.tills} branches={d.l.stores} store={d.br} picked={d.till} />
     </PageHead>
   );
   if (d.offline) return <div>{head}<div className="note">The sales journal comes with Premium. This business is on the offline plan: its sales are on its tablet.</div></div>;
@@ -119,7 +125,7 @@ export default async function SalesJournal({ searchParams }: { searchParams: Sea
       {head}
       <JournalBar
         path={PATH}
-        params={{ from: d.from, to: d.to, cmp: d.cmp, dev: one(sp.dev), usr: one(sp.usr), item: one(sp.item), t0: one(sp.t0), t1: one(sp.t1) }}
+        params={{ from: d.from, to: d.to, cmp: d.cmp, till: d.till ?? "", usr: one(sp.usr), item: one(sp.item), t0: one(sp.t0), t1: one(sp.t1) }}
         presets={presetRows} today={d.now} compares={compares} facets={f}
         itemWord={shop ? "product" : "item"} badge={activeFilters(sp)} pdfHref={`${PATH}/pdf?${base}`}
       />
@@ -131,6 +137,11 @@ export default async function SalesJournal({ searchParams }: { searchParams: Sea
         <div className="muted" style={{ fontSize: 12.5 }}>
           Cash basis: every figure is money received in these days, whatever sale it paid for. A sale put on a customer&apos;s account counts the day it is paid.
         </div>
+        {d.till && (
+          <div className="muted" style={{ fontSize: 12.5 }}>
+            One till: the sales rung up on it and the money paid on them, also when a customer paid their account at another till. Invoices are not made on a till, so they are left out.
+          </div>
+        )}
       </div>
 
       <div className="stats three">

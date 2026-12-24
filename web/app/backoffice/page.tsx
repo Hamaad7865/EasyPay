@@ -282,7 +282,7 @@ async function loadRange(c: PoolClient, tenantId: string, from: string, to: stri
               ${part(`select extract(hour from (r.at at time zone r.timezone))::int as hour,
                              count(*) filter (where type = 'sale')::int as n, sum(signed_total)::bigint as amount
                         from r group by 1 order by 1`)} as hours`,
-      [tenantId, from, to, null, null, "all", store],
+      [tenantId, from, to, null, null, "all", store, null],
     )
   ).rows[0];
   const t = row.totals as Record<string, number>;

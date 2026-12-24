@@ -11,6 +11,7 @@ import { pickedOf } from "@/lib/branch";
 import { Empty, PageHead, type Search } from "../../ui";
 import { ReportFilters } from "../parts";
 import { BranchPicker } from "../../branch-picker";
+import { TillPicker } from "../../till-picker";
 
 // A day on a till: opened by counting the cash in its drawer, closed by
 // counting it again, which fixes the day's figures (the Z report). This page
@@ -140,6 +141,7 @@ ${given(shop)},
    where dc.tenant_id = $1 and dc.deleted_at is null
      and (dc.closed_at at time zone s.timezone)::date between $2::date and $3::date
      and ($4::uuid is null or dc.store_id = $4::uuid)
+     and ($5::uuid is null or dc.device_id = $5::uuid)
    order by dc.closed_at desc`;
 
 // The days no closing covers: open now (shown whenever the dates reach
@@ -183,6 +185,7 @@ ${given(shop)})
      and case when sh.closed_at is null then $3::date >= (now() at time zone s.timezone)::date
               else (sh.opened_at at time zone s.timezone)::date between $2::date and $3::date end
      and ($4::uuid is null or sh.store_id = $4::uuid)
+     and ($5::uuid is null or sh.device_id = $5::uuid)
    order by sh.closed_at is not null, sh.opened_at desc`;
 
 export default async function DayCloseReport({ searchParams }: { searchParams: Search }) {
@@ -190,10 +193,10 @@ export default async function DayCloseReport({ searchParams }: { searchParams: S
   const ctx = await tenantContext();
   const d = await readTenant(ctx, async (c) => {
     const { l, ok, s } = await reportStart(c, ctx.tenantId, ctx.employeeId);
-    const f = filters(sp, l.tz, (await pickedOf(l.stores))?.id ?? null);
+    const f = filters(sp, l.tz, (await pickedOf(l.stores))?.id ?? null, l.tills);
     if (!ok) return { l, f, ok: false as const };
     // the two lists are asked for together: one trip
-    const at = [ctx.tenantId, f.from, f.to, f.store];
+    const at = [ctx.tenantId, f.from, f.to, f.store, f.till];
     const [closed, open] = await Promise.all([c.query(closedSql(ctx.mode === "retail"), at), c.query(openSql(ctx.mode === "retail"), at)]);
     return { l, f, ok: true as const, s, rows: closed.rows as Close[], open: open.rows as Open[] };
   });
@@ -203,6 +206,7 @@ export default async function DayCloseReport({ searchParams }: { searchParams: S
       lede="Each day on each till: opened by counting the cash in the drawer, closed by counting it again, which fixes the day's figures (the Z report). What was sold, how it was paid, the cash put in and taken out, and how the drawer counted. A day is opened and closed on the till."
     >
       <BranchPicker all={d.l.stores} picked={d.f.store} />
+      <TillPicker all={d.l.tills} branches={d.l.stores} store={d.f.store} picked={d.f.till} />
     </PageHead>
   );
   if (!d.ok) return <div>{head}<div className="note warn">Your role does not include seeing reports.</div></div>;

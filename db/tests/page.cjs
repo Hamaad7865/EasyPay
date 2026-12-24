@@ -80,7 +80,7 @@ function loader(client, ctx, route) {
       if (name === 'pg') return {};
       if (name.startsWith('node:')) return require(name);
       // what moves on a page is drawn as it starts: the real library, which renders on a server as Next has it do
-      if (name === 'framer-motion' || name === 'qrcode-generator') return require(path.join(WEB, 'node_modules', name));
+      if (name === 'framer-motion' || name === 'qrcode-generator' || name === 'pdf-lib') return require(path.join(WEB, 'node_modules', name));
       throw new Error('an import this test has no stand-in for: ' + name + ' in ' + file);
     };
     new Function('require', 'module', 'exports', js)(req, mod, mod.exports);

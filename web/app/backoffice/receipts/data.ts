@@ -30,17 +30,18 @@ export type Row = {
 };
 export type Totals = { n: number; excl: number; incl: number };
 
-// view: "days" the days picked (and the branch); "check" every receipt still to
+// view: "days" the days picked (and the branch, and the till); "check" every receipt still to
 // check; "find" every receipt whose number has q in it, on any day.
-export async function receiptList(c: PoolClient, tenantId: string, a: { view: "days" | "check" | "find"; from: string; to: string; store: string | null; q: string }) {
+export async function receiptList(c: PoolClient, tenantId: string, a: { view: "days" | "check" | "find"; from: string; to: string; store: string | null; till: string | null; q: string }) {
   const [where, args] =
     a.view === "check"
       ? [OPEN, [tenantId]]
       : a.view === "find"
         ? [`r.number ilike '%' || $2 || '%'`, [tenantId, a.q.replace(/[\\%_]/g, (m) => "\\" + m)]]
         : [
-            `(coalesce(r.device_time, r.created_at) at time zone s.timezone)::date between $2::date and $3::date and ($4::uuid is null or r.store_id = $4::uuid)`,
-            [tenantId, a.from, a.to, a.store],
+            `(coalesce(r.device_time, r.created_at) at time zone s.timezone)::date between $2::date and $3::date and ($4::uuid is null or r.store_id = $4::uuid)
+               and ($5::uuid is null or r.device_id = $5::uuid)`,
+            [tenantId, a.from, a.to, a.store, a.till],
           ];
   const from = `from receipt_revenue v
     join receipts r on r.tenant_id = v.tenant_id and r.id = v.id

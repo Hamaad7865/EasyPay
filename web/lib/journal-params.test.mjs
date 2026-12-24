@@ -30,24 +30,26 @@ check("compare must be one of the choices", () => {
 });
 
 check("filters: the till, the person, the item and the hours", () => {
-  const p = parseParams({ dev: "Counter", usr: "Asha", item: "Toy", t0: "09:30", t1: "17:00" }, "2026-12-06");
+  const p = parseParams({ till: "Counter", usr: "Asha", item: "Toy", t0: "09:30", t1: "17:00" }, "2026-12-06");
   assert.deepEqual(p.filters, { device: "Counter", user: "Asha", item: "Toy", from: 570, to: 1020 });
   assert.deepEqual(parseParams({ t0: "9:30", t1: "x" }, "2026-12-06").filters, { device: undefined, user: undefined, item: undefined, from: undefined, to: undefined });
 });
 
 check("a full day is no filter; the badge counts what narrows", () => {
-  assert.equal(activeFilters({ dev: "A", usr: "", item: "", t0: "00:00", t1: "23:59" }), 1);
-  assert.equal(activeFilters({ dev: "A", usr: "B", item: "C", t0: "08:00", t1: "" }), 4);
+  assert.equal(activeFilters({ usr: "A", item: "", t0: "00:00", t1: "23:59" }), 1);
+  assert.equal(activeFilters({ usr: "B", item: "C", t0: "08:00", t1: "" }), 3);
+  // the till is picked at the top of the page, in plain sight
+  assert.equal(activeFilters({ till: "A" }), 0);
   assert.equal(activeFilters({}), 0);
 });
 
 check("toQuery: the same link back, and the receipt is left out", () => {
-  const sp = { from: "2026-12-01", to: "2026-12-05", cmp: "previous-period", dev: "Counter", t0: "09:00", receipt: "abc" };
+  const sp = { from: "2026-12-01", to: "2026-12-05", cmp: "previous-period", till: "Counter", t0: "09:00", receipt: "abc" };
   const q = new URLSearchParams(toQuery(parseParams(sp, "2026-12-06"), sp));
   assert.equal(q.get("from"), "2026-12-01");
   assert.equal(q.get("to"), "2026-12-05");
   assert.equal(q.get("cmp"), "previous-period");
-  assert.equal(q.get("dev"), "Counter");
+  assert.equal(q.get("till"), "Counter");
   assert.equal(q.get("t0"), "09:00");
   assert.equal(q.get("receipt"), null);
   // parsing what it wrote gives the same report

@@ -13,6 +13,8 @@ export type ReceiptHead = {
   cashier: string | null; waiter: string | null; dining: string | null; table_name: string | null; refund_number: string | null;
   // the branch it was made at, where a page reads it
   store_name?: string | null;
+  // and the till, the same way
+  till?: string | null;
 };
 type Line = {
   receipt_id: string; name: string; unit_price: string; qty: number; mods: string | null; mod_total: string; tax: string | null;

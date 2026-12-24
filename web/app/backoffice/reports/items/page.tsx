@@ -8,6 +8,7 @@ import { itemSalesSql } from "@/lib/stock-reports";
 import { pickedOf } from "@/lib/branch";
 import { Empty, PageHead, type Search } from "../../ui";
 import { BranchPicker } from "../../branch-picker";
+import { TillPicker } from "../../till-picker";
 import { ReportFilters, Stat } from "../parts";
 
 // ex_vat, costed and cost: a shop's, for whoever may see costs (see itemSalesSql)
@@ -21,7 +22,7 @@ export default async function ItemRank({ searchParams }: { searchParams: Search 
   const shop = ctx.mode === "retail";
   const d = await readTenant(ctx, async (c) => {
     const { l, ok, s } = await reportStart(c, ctx.tenantId, ctx.employeeId);
-    const f = filters(sp, l.tz, (await pickedOf(l.stores))?.id ?? null);
+    const f = filters(sp, l.tz, (await pickedOf(l.stores))?.id ?? null, l.tills);
     if (!ok) return { l, f, ok: false as const };
     // a shop's cost and profit, for whoever may see them. A restaurant's page asks what it always asked.
     const costs = shop && Boolean((await c.query(`select has_perm($1, 'costs.view') as ok`, [ctx.employeeId])).rows[0]?.ok);
@@ -40,6 +41,7 @@ export default async function ItemRank({ searchParams }: { searchParams: Search 
       }
     >
       <BranchPicker all={d.l.stores} picked={d.f.store} />
+      <TillPicker all={d.l.tills} branches={d.l.stores} store={d.f.store} picked={d.f.till} />
     </PageHead>
   );
   if (!d.ok) return <div>{head}<div className="note warn">Your role does not include seeing reports.</div></div>;

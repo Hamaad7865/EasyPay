@@ -10,8 +10,8 @@ import { RangePicker, type Preset } from "../../eu/range";
 // report. Period and Compare act the moment they are chosen; More filters acts on Validate, so several filters
 // change in one trip. The address is the report's only state: this only ever writes it.
 
-type Params = { from: string; to: string; cmp: string; dev: string; usr: string; item: string; t0: string; t1: string };
-export type Facets = { devices: string[]; users: string[]; items: string[] };
+type Params = { from: string; to: string; cmp: string; till: string; usr: string; item: string; t0: string; t1: string };
+export type Facets = { users: string[]; items: string[] };
 const FULL = { t0: "00:00", t1: "23:59" };
 
 export function JournalBar({
@@ -37,10 +37,10 @@ export function JournalBar({
   };
   const current = presets.find((p) => p.from === params.from && p.to === params.to)?.key ?? "custom";
   // the rest of the address the days keep, as a range pick writes it
-  const keep = new URLSearchParams(Object.entries({ cmp: params.cmp === "none" ? "" : params.cmp, dev: params.dev, usr: params.usr, item: params.item, t0: params.t0, t1: params.t1 }).filter(([, v]) => v)).toString();
+  const keep = new URLSearchParams(Object.entries({ cmp: params.cmp === "none" ? "" : params.cmp, till: params.till, usr: params.usr, item: params.item, t0: params.t0, t1: params.t1 }).filter(([, v]) => v)).toString();
 
   const [open, setOpen] = useState(false);
-  const [draft, setDraft] = useState({ dev: params.dev, usr: params.usr, item: params.item, t0: params.t0, t1: params.t1 });
+  const [draft, setDraft] = useState({ usr: params.usr, item: params.item, t0: params.t0, t1: params.t1 });
   useEffect(() => {
     if (!open) return;
     const esc = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
@@ -48,14 +48,14 @@ export function JournalBar({
     return () => window.removeEventListener("keydown", esc);
   }, [open]);
   const show = () => {
-    setDraft({ dev: params.dev, usr: params.usr, item: params.item, t0: params.t0, t1: params.t1 });
+    setDraft({ usr: params.usr, item: params.item, t0: params.t0, t1: params.t1 });
     setOpen(true);
   };
   const apply = (d: typeof draft) => {
-    go({ dev: d.dev, usr: d.usr, item: d.item, t0: d.t0 === FULL.t0 ? "" : d.t0, t1: d.t1 === FULL.t1 ? "" : d.t1 });
+    go({ usr: d.usr, item: d.item, t0: d.t0 === FULL.t0 ? "" : d.t0, t1: d.t1 === FULL.t1 ? "" : d.t1 });
     setOpen(false);
   };
-  const pick = (k: "dev" | "usr" | "item", label: string, all: string, list: string[]) => (
+  const pick = (k: "usr" | "item", label: string, all: string, list: string[]) => (
     <label>
       {label}
       <select style={{ width: "100%" }} value={draft[k]} onChange={(e) => setDraft({ ...draft, [k]: e.target.value })}>
@@ -112,11 +112,10 @@ export function JournalBar({
             </div>
             <div className="modal-body">
               <div className="modal-row">
-                {pick("dev", "Till", "All tills", facets.devices)}
                 {pick("usr", "Rung up by", "Everyone", facets.users)}
+                {pick("item", `With the ${itemWord}`, "Any", facets.items)}
               </div>
               <div className="modal-row">
-                {pick("item", `With the ${itemWord}`, "Any", facets.items)}
                 <div>
                   <label style={{ marginBottom: 0 }}>Time of day</label>
                   <div style={{ display: "flex", gap: 8, alignItems: "center", marginTop: 6 }}>
@@ -132,7 +131,7 @@ export function JournalBar({
               </p>
             </div>
             <div className="modal-foot">
-              <button type="button" className="btn-quiet" onClick={() => apply({ dev: "", usr: "", item: "", t0: "", t1: "" })}>Clear all</button>
+              <button type="button" className="btn-quiet" onClick={() => apply({ usr: "", item: "", t0: "", t1: "" })}>Clear all</button>
               <span className="spacer" />
               <button type="button" className="btn-quiet" onClick={() => setOpen(false)}>Back</button>
               <button type="button" className="btn" onClick={() => apply(draft)}>Validate</button>

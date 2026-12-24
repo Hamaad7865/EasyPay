@@ -811,7 +811,7 @@ body {
 .page-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 22px; }
 .page-head .lede { margin-bottom: 0 !important; }
 .page-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-/* the branch picker (branch-picker.tsx): a label over its list, as in a report's filters */
+/* the branch picker and the till picker (branch-picker.tsx, till-picker.tsx): a label over its list, as in a report's filters */
 .branch-pick { display: block; font-size: 12.5px; font-weight: 500; color: var(--ink3); }
 .branch-pick > select { display: block; margin-top: 5px; min-width: 170px; }
 .crumb { margin: 0 0 6px !important; font-size: 12.5px; color: var(--ink3); }
@@ -1616,9 +1616,10 @@ span.pd-icon { color: var(--ink3); }
   /* the branch a report is for stays on paper, in words (branch-picker.tsx) */
   .page-actions:has(.branch-pick) { display: block !important; }
   .page-actions:has(.branch-pick) > :not(.branch-pick) { display: none !important; }
-  .branch-pick { font-size: 0 !important; }
+  .branch-pick { font-size: 0 !important; white-space: nowrap; }
   .branch-pick select { display: none !important; }
   .branch-pick::after { content: "Branch: " attr(data-branch); font-size: 13px; color: #000; }
+  .till-pick::after { content: "Till: " attr(data-till); }
   .bo { display: block; padding: 0; background: #fff; }
   .bo-main { padding: 0; max-width: none; }
   body { background: #fff; }

@@ -16,11 +16,10 @@ const DOCS = `
          (coalesce(v.device_time, v.created_at) at time zone st.timezone)::date::text as day,
          (extract(hour from coalesce(v.device_time, v.created_at) at time zone st.timezone) * 60
           + extract(minute from coalesce(v.device_time, v.created_at) at time zone st.timezone))::int as minute,
-         pd.name as device, e.name as employee, t.customer_id, o.name as method
+         v.device_id as device, e.name as employee, t.customer_id, o.name as method
     from receipt_revenue v
     join stores st on st.tenant_id = v.tenant_id and st.id = v.store_id
     left join tickets t on t.tenant_id = v.tenant_id and t.id = v.ticket_id
-    left join pos_devices pd on pd.tenant_id = v.tenant_id and pd.id = v.device_id
     left join employees e on e.tenant_id = v.tenant_id and e.id = v.employee_id
     left join lateral (select d.name from dining_options d where d.tenant_id = v.tenant_id
                         and d.id = coalesce(t.dining_option_id, (select x.id from dining_options x where x.tenant_id = v.tenant_id and x.is_default and x.deleted_at is null limit 1))) o on true
@@ -46,11 +45,12 @@ export type JournalData = Omit<Input, "filters" | "shopLabel"> & {
   // a shop's deposits (0113): money too, but not a sale until the goods are collected
   // list: each deposit that took or gave back money in the days, with what it was
   deposits: { taken: number; back: number; list: DepositRef[] };
-  facets: { devices: string[]; users: string[]; items: string[] };
+  facets: { users: string[]; items: string[] };
 };
 
-// `store`: the branch picked (lib/branch.ts), or null for every branch
-export async function journalData(c: PoolClient, tenantId: string, from: string, to: string, shop: boolean, store: string | null = null): Promise<JournalData> {
+// `store`: the branch picked (lib/branch.ts), or null for every branch. `till`: the till picked (lib/tills.ts), for the deposits: buildJournal
+// holds the sales to it, as it does to its other filters.
+export async function journalData(c: PoolClient, tenantId: string, from: string, to: string, shop: boolean, store: string | null = null, till: string | null = null): Promise<JournalData> {
   const toDoc = (r: DocRow, inPeriod: boolean): Doc => ({
     id: r.id, number: r.number, type: r.type, total: Number(r.total), tax: Number(r.tax_total), day: r.day, minute: r.minute,
     device: r.device, employee: r.employee, customer: r.customer_id, method: shop ? null : (r.method ?? "Not set"), inPeriod,
@@ -208,8 +208,9 @@ export async function journalData(c: PoolClient, tenantId: string, from: string,
              from deposit_payments q join deposits d on d.tenant_id = q.tenant_id and d.id = q.deposit_id
              join stores st on st.tenant_id = d.tenant_id and st.id = d.store_id
             where q.tenant_id = $1 and (q.device_time at time zone st.timezone)::date between $2::date and $3::date
-              and ($4::uuid is null or d.store_id = $4::uuid)`,
-          [tenantId, from, to, store],
+              and ($4::uuid is null or d.store_id = $4::uuid)
+              and ($5::uuid is null or coalesce(q.device_id, d.device_id) = $5::uuid)`,
+          [tenantId, from, to, store, till],
         )
       ).rows[0] as { taken: string; back: string })
     : { taken: "0", back: "0" };
@@ -223,17 +224,17 @@ export async function journalData(c: PoolClient, tenantId: string, from: string,
              left join customers cu on cu.tenant_id = d.tenant_id and cu.id = d.customer_id
             where q.tenant_id = $1 and (q.device_time at time zone st.timezone)::date between $2::date and $3::date
               and ($4::uuid is null or d.store_id = $4::uuid)
+              and ($5::uuid is null or coalesce(q.device_id, d.device_id) = $5::uuid)
             group by d.id, d.number, cu.name, d.status
             order by d.number
             limit 200`,
-          [tenantId, from, to, store],
+          [tenantId, from, to, store, till],
         )
       ).rows as { id: string; number: string; customer: string | null; status: string; taken: string; back: string }[]).map((r) => ({ ...r, taken: Number(r.taken), back: Number(r.back) }))
     : [];
   // the choices of the filters: from the period's own sales, whatever is picked
   const sorted = (s: Iterable<string>) => [...new Set(s)].sort((a, b) => a.localeCompare(b));
   const facets = {
-    devices: sorted(own.map((r) => r.device).filter((x): x is string => !!x)),
     users: sorted([...own.map((r) => r.employee ?? "Not recorded"), ...invOwn.map((r) => r.employee ?? "Not recorded")]),
     items: sorted(out.filter((l) => inPeriod.has(l.doc) || invIn.has(l.doc)).map((l) => l.name)),
   };

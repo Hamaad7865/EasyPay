@@ -7,8 +7,10 @@ import { readTenant } from "@/lib/db";
 import { money, withDefaults } from "@/lib/settings";
 import { basics, fmtQty, RECEIPTS } from "@/lib/report";
 import { pickedOf } from "@/lib/branch";
+import { tillOf, withTill } from "@/lib/tills";
 import { Card, Empty, PageHead, type Search } from "../../ui";
 import { BranchPicker } from "../../branch-picker";
+import { TillPicker } from "../../till-picker";
 import { Delta, Figure, SpanPicker, Standouts, pct, per, period, range } from "../parts";
 
 // What the menu is doing: which items carry the sales, which are selling
@@ -22,7 +24,7 @@ type Sold = { name: string; cat: string; qty: number; amount: number };
 type Idle = { name: string; cat: string | null; is_available: boolean };
 
 // One row per item name, add-ons included in its amount, refunds taken off.
-async function sold(c: PoolClient, tenantId: string, from: string, to: string, store: string | null): Promise<Sold[]> {
+async function sold(c: PoolClient, tenantId: string, from: string, to: string, store: string | null, till: string | null): Promise<Sold[]> {
   return (
     await c.query(
       `with r as (${RECEIPTS}),
@@ -37,7 +39,7 @@ async function sold(c: PoolClient, tenantId: string, from: string, to: string, s
        )
        select name, max(cat) as cat, sum(sign * qty)::float8 as qty, sum(sign * amount)::float8 as amount
          from il group by name order by 4 desc, 1`,
-      range(tenantId, from, to, store),
+      range(tenantId, from, to, store, till),
     )
   ).rows as Sold[];
 }
@@ -52,15 +54,18 @@ export default async function MenuPerformance({ searchParams }: { searchParams: 
     const b = await basics(c, ctx.tenantId, ctx.employeeId);
     const p = period(sp, b.tz);
     const br = (await pickedOf(b.stores))?.id ?? null;
-    if (!b.ok) return { p, ok: false as const, stores: b.stores, br };
+    const till = tillOf(sp, b.tills, br);
+    if (!b.ok) return { p, ok: false as const, stores: b.stores, tills: b.tills, br, till };
     return {
       p,
       ok: true as const,
       stores: b.stores,
+      tills: b.tills,
       br,
+      till,
       s: withDefaults(b.settings),
-      now: await sold(c, ctx.tenantId, p.from, p.to, br),
-      before: await sold(c, ctx.tenantId, p.prevFrom, p.prevTo, br),
+      now: await sold(c, ctx.tenantId, p.from, p.to, br, till),
+      before: await sold(c, ctx.tenantId, p.prevFrom, p.prevTo, br, till),
       // on the menu today, and on no receipt in these days
       idle: (
         await c.query(
@@ -73,7 +78,7 @@ export default async function MenuPerformance({ searchParams }: { searchParams: 
              from items i left join categories k on k.tenant_id = i.tenant_id and k.id = i.category_id
             where i.tenant_id = $1 and i.deleted_at is null and i.id not in (select item_id from went)
             order by k.name nulls last, i.name`,
-          range(ctx.tenantId, p.from, p.to, br),
+          range(ctx.tenantId, p.from, p.to, br, till),
         )
       ).rows as Idle[],
     };
@@ -89,12 +94,13 @@ export default async function MenuPerformance({ searchParams }: { searchParams: 
       lede={`Which ${w.items} carry your sales, which are selling more or less than before, and which did not sell at all.`}
     >
       <BranchPicker all={d.stores} picked={d.br} />
+      <TillPicker all={d.tills} branches={d.stores} store={d.br} picked={d.till} />
     </PageHead>
   );
   if (!d.ok) return <div>{head}<div className="note warn">Your role does not include seeing reports.</div></div>;
   const { p } = d;
   const m = (v: number) => money(Math.round(v), d.s.decimals);
-  const picker = <SpanPicker path="/backoffice/insights/menu" p={p} />;
+  const picker = <SpanPicker path="/backoffice/insights/menu" p={p} till={d.till} />;
   const now = d.now.filter((r) => r.qty !== 0 || r.amount !== 0);
   if (!now.length) {
     return (
@@ -194,7 +200,7 @@ export default async function MenuPerformance({ searchParams }: { searchParams: 
         title="Ranking"
         lede={now.length > SHOWN ? `The ${SHOWN} ${w.items} that brought in the most, of ${now.length}` : `Every ${w.item} that sold, by what it brought in`}
         action={
-          <Link href={`/backoffice/reports/items?from=${p.from}&to=${p.to}`} className="card-link">
+          <Link href={`/backoffice/reports/items?from=${p.from}&to=${p.to}${withTill(d.till)}`} className="card-link">
             Item sales
           </Link>
         }

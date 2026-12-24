@@ -5,8 +5,10 @@ import { readTenant } from "@/lib/db";
 import { money, withDefaults } from "@/lib/settings";
 import { basics, RECEIPTS } from "@/lib/report";
 import { pickedOf } from "@/lib/branch";
+import { tillOf, withTill } from "@/lib/tills";
 import { Card, Empty, PageHead, type Search } from "../../ui";
 import { BranchPicker } from "../../branch-picker";
+import { TillPicker } from "../../till-picker";
 import { Figure, SpanPicker, Standouts, WEEKDAYS, change, longDay, pct, per, period, range, totals } from "../parts";
 import { Heatmap } from "../../eu/heatmap";
 
@@ -25,16 +27,19 @@ export default async function SalesPatterns({ searchParams }: { searchParams: Se
     const b = await basics(c, ctx.tenantId, ctx.employeeId);
     const p = period(sp, b.tz);
     const br = (await pickedOf(b.stores))?.id ?? null;
-    if (!b.ok) return { p, ok: false as const, stores: b.stores, br };
-    const q = async <T,>(sql: string) => (await c.query(`with r as (${RECEIPTS}) ${sql}`, range(ctx.tenantId, p.from, p.to, br))).rows as T[];
+    const till = tillOf(sp, b.tills, br);
+    if (!b.ok) return { p, ok: false as const, stores: b.stores, tills: b.tills, br, till };
+    const q = async <T,>(sql: string) => (await c.query(`with r as (${RECEIPTS}) ${sql}`, range(ctx.tenantId, p.from, p.to, br, till))).rows as T[];
     return {
       p,
       ok: true as const,
       stores: b.stores,
+      tills: b.tills,
       br,
+      till,
       s: withDefaults(b.settings),
-      now: await totals(c, ctx.tenantId, p.from, p.to, br),
-      before: await totals(c, ctx.tenantId, p.prevFrom, p.prevTo, br),
+      now: await totals(c, ctx.tenantId, p.from, p.to, br, till),
+      before: await totals(c, ctx.tenantId, p.prevFrom, p.prevTo, br, till),
       // the weekday and the hour are the restaurant's own, not the server's
       cells: await q<Cell>(
         `select extract(isodow from day)::int as dow, extract(hour from (at at time zone timezone))::int as hour,
@@ -48,12 +53,13 @@ export default async function SalesPatterns({ searchParams }: { searchParams: Se
   const head = (
     <PageHead title="Sales patterns" lede="When you sell: the days of the week and the hours of the day that bring the money in, and how these days stand against the ones before.">
       <BranchPicker all={d.stores} picked={d.br} />
+      <TillPicker all={d.tills} branches={d.stores} store={d.br} picked={d.till} />
     </PageHead>
   );
   if (!d.ok) return <div>{head}<div className="note warn">Your role does not include seeing reports.</div></div>;
   const { p, now, before } = d;
   const m = (v: number) => money(Math.round(v), d.s.decimals);
-  const picker = <SpanPicker path="/backoffice/insights/sales" p={p} />;
+  const picker = <SpanPicker path="/backoffice/insights/sales" p={p} till={d.till} />;
   if (!d.cells.length) {
     return (
       <div>
@@ -173,7 +179,7 @@ export default async function SalesPatterns({ searchParams }: { searchParams: Se
         title="Days of the week"
         lede="What an average Monday, Tuesday... brings, and its share of the sales"
         action={
-          <Link href={`/backoffice/reports/sales?from=${p.from}&to=${p.to}`} className="card-link">
+          <Link href={`/backoffice/reports/sales?from=${p.from}&to=${p.to}${withTill(d.till)}`} className="card-link">
             Sales summary
           </Link>
         }

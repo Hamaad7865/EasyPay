@@ -2,6 +2,7 @@ import Link from "next/link";
 import type { PoolClient } from "pg";
 import { Lightbulb } from "lucide-react";
 import { RECEIPTS, today } from "@/lib/report";
+import { withTill } from "@/lib/tills";
 import { Wait } from "../busy";
 import { one } from "../ui";
 
@@ -28,14 +29,14 @@ export function period(sp: Record<string, string | string[] | undefined>, tz: st
 }
 
 // RECEIPTS' arguments for everyone, every order type, sales and refunds, at the
-// branch picked (lib/branch.ts) or at all of them.
-export const range = (tenantId: string, from: string, to: string, store: string | null = null) => [tenantId, from, to, null, null, "all", store];
+// branch picked (lib/branch.ts) or at all of them, on the till picked (lib/tills.ts) or on every one.
+export const range = (tenantId: string, from: string, to: string, store: string | null = null, till: string | null = null) => [tenantId, from, to, null, null, "all", store, till];
 
 export type Totals = { net: number; orders: number; covers: number; seated: number };
 
 // The restaurant's totals for some days. An order is an account: a bill split
 // in three is one order. Sales with no order behind them count one each.
-export async function totals(c: PoolClient, tenantId: string, from: string, to: string, store: string | null = null): Promise<Totals> {
+export async function totals(c: PoolClient, tenantId: string, from: string, to: string, store: string | null = null, till: string | null = null): Promise<Totals> {
   const r = (
     await c.query(
       `with r as (${RECEIPTS})
@@ -47,7 +48,7 @@ export async function totals(c: PoolClient, tenantId: string, from: string, to: 
               (select coalesce(sum(z.covers), 0)::int
                  from (select distinct on (ticket_id) ticket_id, covers from r where type = 'sale' and ticket_id is not null) z) as covers
          from r`,
-      range(tenantId, from, to, store),
+      range(tenantId, from, to, store, till),
     )
   ).rows[0] as { net: number; accounts: number; loose: number; seated: number; covers: number };
   return { net: r.net, orders: r.accounts + r.loose, covers: r.covers, seated: r.seated };
@@ -76,12 +77,12 @@ export function Delta({ now, before, fresh }: { now: number; before: number; fre
   return <i className={"delta " + (c > 0 ? "up" : "down")}>{(c > 0 ? "+" : "−") + pct(c)}</i>;
 }
 
-// The last 7, 30 or 90 days.
-export function SpanPicker({ path, p }: { path: string; p: Period }) {
+// The last 7, 30 or 90 days, of the till picked.
+export function SpanPicker({ path, p, till }: { path: string; p: Period; till: string | null }) {
   return (
     <div className="bo-chips insight-spans">
       {SPANS.map((n) => (
-        <Link key={n} href={`${path}?days=${n}`} className={n === p.days ? "on" : undefined}>
+        <Link key={n} href={`${path}?days=${n}${withTill(till)}`} className={n === p.days ? "on" : undefined}>
           Last {n} days
           <Wait />
         </Link>

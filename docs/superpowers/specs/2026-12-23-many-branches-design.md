@@ -111,3 +111,25 @@ example payloads), `db/tests/bulk-orders.test.cjs`, `web/lib/bulk.test.mjs`, `we
 
 To put live: apply 0160 to 0163 first, then the till API (`hello.ts`), then the web app; the till's screens come with the
 next APK. An older till keeps working.
+
+## 11. Reports for one till, or for all of them
+
+Beside the Branch at the top of a report there is a Till: All tills, or one. It lists the tills of the branch picked;
+under All branches, every till, branch by branch. A till that was removed is still offered, after the others, when it
+ever opened a day. It is drawn only where there are two tills or more to choose from.
+
+- **Where**: Sales summary, Sales journal (and its PDF), Item or Product sales, Orders or Sales, Tax, Day closing, Time
+  cards, Sales patterns, Menu or Product performance, Staff performance, and Receipts by day. Stock belongs to a branch
+  and not to a till, so the Stock reports have none; nor has the dashboard.
+- **Side by side**: the Sales summary under All tills has a By till table. A till in it opens the same report for it.
+- **Not remembered**: the till is in the page's address (`till=<id>`), not in the browser as the branch is. A report
+  opened afresh is every till's, so one till's figures are never read as the shop's. The filters, the days and the links
+  from one report to the next keep it.
+- **Refused quietly**: a till of another branch than the one picked, of a branch the login does not work at, or of
+  another account reads as All tills (`web/lib/tills.ts`).
+- **On paper, in the CSV and in the PDF**: the branch and the till are named.
+
+What a till's figures hold: the receipts made on it. A deposit or an account payment, in the Sales summary, counts at
+the till that took the money. In the Sales journal money goes with the sale it paid, wherever it was paid, so that its
+sections agree and the tills add up. A spell on a time card is the till's where it was clocked in. Invoices are made in
+the back office, so no till has them: they are in All tills alone.

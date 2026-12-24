@@ -1,7 +1,7 @@
 import type { Compare, Filters, Range } from "./journal";
 
 // The sales journal's address is the report's only state, so the page and the PDF read it the same way, here:
-// from, to (a day, or today), cmp (what to compare with), dev (till), usr (who rang it up), item, t0 and t1
+// from, to (a day, or today), cmp (what to compare with), till, usr (who rang it up), item, t0 and t1
 // (the hours). `receipt` rides the address too (the pop-up over the report) but is not the report: it is never
 // read here and never reaches the PDF.
 
@@ -27,7 +27,7 @@ export function parseParams(sp: RawParams, today: string): Params {
     range: { from, to },
     cmp,
     filters: {
-      device: first(sp.dev) || undefined,
+      device: first(sp.till) || undefined,
       user: first(sp.usr) || undefined,
       item: first(sp.item) || undefined,
       from: minutes(first(sp.t0)),
@@ -41,17 +41,17 @@ export function parseParams(sp: RawParams, today: string): Params {
 export function toQuery(p: Params, sp: RawParams): string {
   const q = new URLSearchParams({ from: p.range.from, to: p.range.to });
   if (p.cmp !== "none") q.set("cmp", p.cmp);
-  for (const k of ["dev", "usr", "item", "t0", "t1"] as const) {
+  for (const k of ["till", "usr", "item", "t0", "t1"] as const) {
     const v = first(sp[k]);
     if (v && !(k === "t0" && !minutes(v)) && !(k === "t1" && minutes(v) === undefined)) q.set(k, v);
   }
   return q.toString();
 }
 
-// How many filters narrow the report: drives the badge on More filters. A time window of the whole day is none.
+// How many filters narrow the report: drives the badge on More filters. A time window of the whole day is none,
+// and the till is not in there: it is picked at the top of the page, in plain sight.
 export function activeFilters(sp: RawParams): number {
   let n = 0;
-  if (first(sp.dev)) n++;
   if (first(sp.usr)) n++;
   if (first(sp.item)) n++;
   const t0 = first(sp.t0), t1 = first(sp.t1);

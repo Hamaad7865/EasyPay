@@ -10,6 +10,7 @@ import { whatsappNumber } from "@/lib/receipt-doc";
 import { Empty, Flash, one, PageHead, type Search } from "../ui";
 import { Go, Submit, Wait } from "../busy";
 import { BranchPicker } from "../branch-picker";
+import { TillPicker } from "../till-picker";
 import { PaperPreview } from "../receipt-design/preview";
 import { LIMIT, PLAIN, openReceipt, receiptList, type PayRow, type Row } from "./data";
 import { describe } from "./reasons";
@@ -40,7 +41,7 @@ export default async function ReceiptsPage({ searchParams }: { searchParams: Sea
   const asked = UUID.test(one(sp.r)) ? one(sp.r) : null;
   const d = await readTenant(ctx, async (c) => {
     const { l, ok, s } = await reportStart(c, ctx.tenantId, ctx.employeeId);
-    const f = filters(sp, l.tz, (await pickedOf(l.stores))?.id ?? null);
+    const f = filters(sp, l.tz, (await pickedOf(l.stores))?.id ?? null, l.tills);
     const may = (
       await c.query(
         `select has_perm($1, 'payment.correct') as correct, has_perm($1, 'sale.refund') as sign,
@@ -50,7 +51,7 @@ export default async function ReceiptsPage({ searchParams }: { searchParams: Sea
     ).rows[0] as { correct: boolean; sign: boolean; mra_live: boolean | null };
     // who may see receipts: whoever sees reports, and whoever corrects or signs them off
     if (!ok && !may.correct && !may.sign) return { l, f, s, allowed: false as const };
-    const list = await receiptList(c, ctx.tenantId, { view, from: f.from, to: f.to, store: f.store, q });
+    const list = await receiptList(c, ctx.tenantId, { view, from: f.from, to: f.to, store: f.store, till: f.till, q });
     // a number looked for that only one receipt has: it opens
     const r = asked ?? (view === "find" && list.rows.length === 1 ? list.rows[0].id : null);
     const types = (
@@ -62,6 +63,8 @@ export default async function ReceiptsPage({ searchParams }: { searchParams: Sea
   const head = (
     <PageHead title="Receipts" lede="Every receipt and refund of the days you pick. Open one to see it as the till prints it, send it, print it, or change how it was paid.">
       <BranchPicker all={d.l.stores} picked={d.f.store} />
+      {/* what is to check, and a number looked for, are every till's */}
+      {view === "days" && <TillPicker all={d.l.tills} branches={d.l.stores} store={d.f.store} picked={d.f.till} />}
     </PageHead>
   );
   if (!d.allowed) return <div>{head}<div className="note warn">Your role does not include seeing receipts.</div></div>;
@@ -77,6 +80,7 @@ export default async function ReceiptsPage({ searchParams }: { searchParams: Sea
   if (view === "days") {
     keep.set("from", d.f.from);
     keep.set("to", d.f.to);
+    if (d.f.till) keep.set("till", d.f.till);
   } else if (view === "check") keep.set("view", "check");
   else keep.set("q", q);
   const listHref = PATH + "?" + keep.toString();
@@ -123,8 +127,9 @@ export default async function ReceiptsPage({ searchParams }: { searchParams: Sea
             <input type="date" name="to" defaultValue={d.f.to} />
           </label>
           <Submit>Show</Submit>
+          {d.f.till && <input type="hidden" name="till" value={d.f.till} />}
           {!isToday && (
-            <Link href={PATH} className="btn-quiet">
+            <Link href={d.f.till ? `${PATH}?till=${d.f.till}` : PATH} className="btn-quiet">
               Today<Wait />
             </Link>
           )}

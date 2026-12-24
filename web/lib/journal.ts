@@ -32,7 +32,7 @@ export type Doc = {
   tax: number; // the VAT on the receipt: added and included
   day: string; // the store's day of the sale, yyyy-mm-dd
   minute: number; // its time of day, in minutes, on the store's clock
-  device: string | null; // the till's name
+  device: string | null; // the till's id
   employee: string | null; // who rang it up
   customer: string | null; // the customer's id
   method: string | null; // a restaurant's order type; a shop: null

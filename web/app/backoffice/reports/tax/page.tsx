@@ -7,6 +7,7 @@ import { pickedOf } from "@/lib/branch";
 import { Empty, PageHead, type Search } from "../../ui";
 import { ReportFilters, Stat } from "../parts";
 import { BranchPicker } from "../../branch-picker";
+import { TillPicker } from "../../till-picker";
 
 type Row = { name: string; rate_bp: number; type: string; receipts: number; invoices?: number; amount: string; tax: string };
 
@@ -28,11 +29,11 @@ const SQL = `
                 when t.type = 'added' then (x.net * t.rate_bp + 5000) / 10000
                 else (x.net * t.rate_bp + (10000 + t.rate_bp) / 2) / (10000 + t.rate_bp) end), 0)::bigint as tax
     from x left join receipt_line_taxes t on t.tenant_id = $1 and t.receipt_line_id = x.line_id
-   where ($8::uuid is null or t.tax_id = $8::uuid)
+   where ($9::uuid is null or t.tax_id = $9::uuid)
    group by 1, 2, 3 order by 2 desc, 1`;
 
 // Invoices (0159) issued in the days, the day they are dated: the same sum line by line, after each line's share
-// of the invoice's discount. Not a refund, and no order type; $4 is who issued it.
+// of the invoice's discount. Not a refund, and no order type; $4 is who issued it. Nor was it rung up on a till: with one picked ($8) there are none.
 const INVOICES = `
   with x as (
     select i.id as invoice_id, l.taxes, l.base - case when i.subtotal > 0 then i.discount_total * l.base / i.subtotal else 0 end as net
@@ -41,7 +42,7 @@ const INVOICES = `
                             from invoice_lines l where l.tenant_id = i.tenant_id and l.invoice_id = i.id and l.kind = 'line') l
      where i.tenant_id = $1 and i.status = 'issued' and i.deleted_at is null and i.issued_on between $2::date and $3::date
        and ($4::uuid is null or i.issued_by = $4::uuid) and $5::uuid is null and $6::text <> 'refund'
-       and ($7::uuid is null or i.store_id = $7::uuid)
+       and ($7::uuid is null or i.store_id = $7::uuid) and $8::uuid is null
   )
   select coalesce(t->>'name', 'No tax set') as name, coalesce((t->>'rate_bp')::int, 0)::int as rate_bp, coalesce(t->>'type', 'included') as type,
          count(distinct x.invoice_id)::int as invoices,
@@ -50,7 +51,7 @@ const INVOICES = `
                 when t->>'type' = 'added' then (x.net * (t->>'rate_bp')::int + 5000) / 10000
                 else (x.net * (t->>'rate_bp')::int + (10000 + (t->>'rate_bp')::int) / 2) / (10000 + (t->>'rate_bp')::int) end), 0)::bigint as tax
     from x left join lateral jsonb_array_elements(x.taxes) t on true
-   where ($8::uuid is null or (t->>'tax_id')::uuid = $8::uuid)
+   where ($9::uuid is null or (t->>'tax_id')::uuid = $9::uuid)
    group by 1, 2, 3`;
 
 export default async function TaxReport({ searchParams }: { searchParams: Search }) {
@@ -61,7 +62,7 @@ export default async function TaxReport({ searchParams }: { searchParams: Search
   const prices = shop ? "Prices" : "Menu prices";
   const d = await readTenant(ctx, async (c) => {
     const { l, ok, s } = await reportStart(c, ctx.tenantId, ctx.employeeId);
-    const f = { ...filters(sp, l.tz, (await pickedOf(l.stores))?.id ?? null), kind: "all" as const };
+    const f = { ...filters(sp, l.tz, (await pickedOf(l.stores))?.id ?? null, l.tills), kind: "all" as const };
     if (!ok) return { l, f, ok: false as const };
     const rows = (await c.query(SQL, [...args(ctx.tenantId, f), f.tax])).rows as Row[];
     // and the invoices of the same days, on the same rows
@@ -79,6 +80,7 @@ export default async function TaxReport({ searchParams }: { searchParams: Search
   const head = (
     <PageHead title="Tax" lede="Sales and the VAT in them, split by tax type: what the VAT return asks for. Refunds are taken off; invoices count the day they are dated.">
       <BranchPicker all={d.l.stores} picked={d.f.store} />
+      <TillPicker all={d.l.tills} branches={d.l.stores} store={d.f.store} picked={d.f.till} />
     </PageHead>
   );
   if (!d.ok) return <div>{head}<div className="note warn">Your role does not include seeing reports.</div></div>;
@@ -94,6 +96,7 @@ export default async function TaxReport({ searchParams }: { searchParams: Search
     <div>
       {head}
       <ReportFilters path="/backoffice/reports/tax" f={d.f} l={d.l} show={["tax"]} />
+      {d.f.till && <p className="muted">What was sold on this till. Invoices are made in the back office, not on a till: All tills counts them.</p>}
       {rows.length === 0 ? (
         <Empty icon={Percent} title="No sales in these days">Pick other dates.</Empty>
       ) : (
