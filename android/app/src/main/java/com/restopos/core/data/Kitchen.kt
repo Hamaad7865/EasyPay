@@ -157,6 +157,33 @@ class Kitchen @Inject constructor(
         if (db.tickets().allLines(line.ticket_id).any { it.voided_at == null && it.deleted_at == null }) done(line.kds_id, line.ticket_id)
     }
 
+    // A line taken off an order that is already paid (its receipt cancelled,
+    // or edited): a paid line cannot be voided, so it is taken off its kitchen
+    // ticket instead. The screens that hold it show it struck through, as a
+    // void; one of which only some came back is shown again with what is
+    // left. back: how much, in thousandths; gone: none of the line is left.
+    // A ticket already at the pass is left as it is.
+    suspend fun stopped(line: TicketLineEntity, back: Int, gone: Boolean) {
+        val kds = db.service().kds(line.kds_id ?: return) ?: return
+        if (kds.bumped_at != null) return
+        db.withTransaction {
+            if (gone) {
+                owe(kds.id, WireMark(line = line.id, voided = true))
+                db.service().offKds(line.id)
+                mark(listOf(line.id), "bumped")
+            } else {
+                val again = db.service().partsOf(kds.id).mapNotNull { Parts.fewer(it, line.id, back / 1000) }
+                if (again.isNotEmpty()) db.service().upsertParts(again)
+                // written again as it is, so that this till's Kitchen screen looks again
+                db.service().upsertKds(kds)
+            }
+        }
+        pushNow(context)
+        kick.now()
+        // what is left of the order may be all cooked already
+        if (gone && db.tickets().allLines(line.ticket_id).any { it.voided_at == null && it.deleted_at == null && it.kds_id != null }) done(kds.id, line.ticket_id)
+    }
+
     private val _ready = MutableSharedFlow<String>(extraBufferCapacity = 16)
     // A takeaway or delivery the kitchen has just finished: what it is called
     // ("A-12"). The till says so with a sound, whichever of its screens is

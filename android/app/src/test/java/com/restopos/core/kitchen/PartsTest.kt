@@ -79,6 +79,25 @@ class PartsTest {
         assertNull(Parts.divided(sent, "l-9", "l-2", 1))
     }
 
+    // One of two burgers is taken off an order that is already paid: the
+    // kitchen tablet's copy is written again with the one that is left.
+    @Test
+    fun fewerOfALineIsPutAgainWithWhatIsLeft() {
+        val sent = part("k-1", delivered = true).copy(
+            payload = Wire.encodeTicket(WireTicket("k-1", 3, "C-05", "Counter", null, "Aisha", null, 500, listOf(WireLine("l-1", 3, "Burger"), WireLine("l-2", 1, "Fries")))),
+            line_ids = """["l-1","l-2"]""",
+        )
+        val once = Parts.fewer(sent, "l-1", 1)!!
+        assertEquals(listOf(2, 1), Wire.decodeTicket(once.payload)!!.lines.map { it.qty })
+        assertFalse(once.delivered)
+        // and one more, later
+        assertEquals(listOf(1, 1), Wire.decodeTicket(Parts.fewer(once, "l-1", 1)!!.payload)!!.lines.map { it.qty })
+        // all of it is not fewer: the line is struck through instead
+        assertNull(Parts.fewer(sent, "l-2", 1))
+        assertNull(Parts.fewer(sent, "l-9", 1))
+        assertNull(Parts.fewer(sent.copy(bumped_at = 9), "l-1", 1))
+    }
+
     // one part on its own is always put, however long: it cannot be shared out
     @Test
     fun oneLongPartIsStillPut() {

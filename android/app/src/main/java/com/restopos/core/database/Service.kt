@@ -152,6 +152,18 @@ interface ServiceDao {
     @Query("UPDATE ticket_lines SET kds_id = :kds, kitchen_done = 0 WHERE id IN (:ids)")
     suspend fun putOnKds(ids: List<String>, kds: String)
 
+    // a paid line taken off its order: the kitchen no longer has it (Kitchen.stopped)
+    @Query("UPDATE ticket_lines SET kds_id = NULL WHERE id = :id")
+    suspend fun offKds(id: String)
+
+    // How much of an order's lines was given back after they were paid, of
+    // refunds since a moment. From the refunds to their lines: they are few.
+    @Query(
+        """SELECT rl.ticket_line_id AS line_id, SUM(rl.qty) AS total FROM receipts r CROSS JOIN receipt_lines rl ON rl.receipt_id = r.id
+           WHERE r.type = 'refund' AND r.deleted_at IS NULL AND r.device_time >= :since AND rl.ticket_line_id IN (:lines) GROUP BY rl.ticket_line_id""",
+    )
+    suspend fun givenBack(lines: List<String>, since: Long): List<LineSum>
+
     @Query("UPDATE ticket_lines SET kitchen_done = :done WHERE id = :id")
     suspend fun setKitchenDone(id: String, done: Boolean)
 
@@ -217,6 +229,17 @@ interface ServiceDao {
            AND (t.status = 'open' OR (t.stage IS NOT NULL AND t.stage != 'done')) ORDER BY l.rowid""",
     )
     fun liveLines(store: String): Flow<List<TicketLineEntity>>
+
+    // What was given back of the same orders' lines, once paid (LineInfo.less).
+    // From the refunds, which are few, to their orders and lines: the other
+    // way round it reads every order the till ever took.
+    @Query(
+        """SELECT rl.ticket_line_id AS line_id, SUM(rl.qty) AS total FROM receipts r CROSS JOIN tickets t ON t.id = r.ticket_id CROSS JOIN receipt_lines rl ON rl.receipt_id = r.id
+           WHERE r.type = 'refund' AND r.deleted_at IS NULL AND rl.ticket_line_id IS NOT NULL
+           AND t.store_id = :store AND t.deleted_at IS NULL AND (t.status = 'open' OR (t.stage IS NOT NULL AND t.stage != 'done'))
+           GROUP BY rl.ticket_line_id""",
+    )
+    fun givenBackLive(store: String): Flow<List<LineSum>>
 
     @Query(
         """SELECT m.line_id AS line_id, COALESCE(SUM(m.price), 0) AS total FROM ticket_line_modifiers m

@@ -1,0 +1,172 @@
+package com.restopos.core.data
+
+import com.restopos.core.data.ReceiptDay.Cooking
+import com.restopos.core.data.ReceiptDay.Kind
+import com.restopos.core.data.ReceiptDay.Status
+import com.restopos.core.data.ReceiptDay.Window
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.ZoneId
+
+// The owner: "the default filter should be the current day, we should be able
+// to search by customer no for that day".
+class ReceiptDayTest {
+    private val zone = ZoneId.of("Indian/Mauritius")
+    private fun at(text: String) = LocalDateTime.parse(text).atZone(zone).toInstant().toEpochMilli()
+
+    // ---- the day ----
+
+    @Test fun `today is everything since the last closing`() {
+        assertEquals(Window(900, Long.MAX_VALUE), ReceiptDay.window(listOf(900, 500), 0))
+        // a till whose day was never closed: all it has
+        assertEquals(Window(0, Long.MAX_VALUE), ReceiptDay.window(emptyList(), 0))
+    }
+
+    @Test fun `a day back is one closing back, and each receipt is in one day only`() {
+        val closes = listOf(900L, 500L)
+        assertEquals(Window(500, 900), ReceiptDay.window(closes, 1))
+        assertEquals(Window(0, 500), ReceiptDay.window(closes, 2))
+        assertNull(ReceiptDay.window(closes, 3))
+        assertNull(ReceiptDay.window(closes, -1))
+        // the window that holds a moment is the one its receipt is listed in
+        for (t in listOf(1L, 500L, 501L, 900L, 901L)) {
+            val w = ReceiptDay.window(closes, ReceiptDay.holding(closes, t))!!
+            assertTrue("$t in $w", t > w.from && t <= w.to)
+        }
+    }
+
+    @Test fun `a date finds the day traded on it, also one closed after midnight`() {
+        val closes = listOf(at("2026-12-23T00:40:00"), at("2026-12-21T22:10:00"), at("2026-12-20T22:00:00"))
+        assertEquals(0, ReceiptDay.backTo(closes, LocalDate.parse("2026-12-24"), zone))
+        assertEquals(1, ReceiptDay.backTo(closes, LocalDate.parse("2026-12-22"), zone))
+        assertEquals(2, ReceiptDay.backTo(closes, LocalDate.parse("2026-12-21"), zone))
+        assertEquals(3, ReceiptDay.backTo(closes, LocalDate.parse("2026-12-20"), zone))
+        assertEquals(LocalDate.parse("2026-12-22"), ReceiptDay.dateOf(closes[0], zone))
+        assertEquals(LocalDate.parse("2026-12-21"), ReceiptDay.dateOf(closes[1], zone))
+    }
+
+    // ---- the search ----
+
+    private fun found(q: String, no: String? = null, table: String? = null, number: String = "S1-T1-000123", words: List<String?> = emptyList()) =
+        ReceiptDay.matches(q, no, table, number, words)
+
+    @Test fun `a customer number is found with or without its zero or its letter`() {
+        for (q in listOf("5", "05", " 05 ", "C-05", "c5", "C05")) assertTrue(q, found(q, no = "C-05"))
+        assertTrue(found("5", no = "A-05"))
+        assertFalse(found("A5", no = "C-05"))
+    }
+
+    @Test fun `1 is customer 01 and never 10 or 11`() {
+        assertTrue(found("1", no = "C-01"))
+        assertFalse(found("1", no = "C-10"))
+        assertFalse(found("1", no = "C-11"))
+        assertFalse(found("01", no = "C-10"))
+        assertTrue(found("100", no = "C-100", number = "S1-T1-000007"))
+    }
+
+    @Test fun `a number is a customer's before it is a table's`() {
+        assertTrue(ReceiptDay.isCustomer("4", "C-04"))
+        assertFalse(ReceiptDay.isCustomer("4", null))
+        assertFalse(ReceiptDay.isCustomer("4", "C-14"))
+        assertFalse(ReceiptDay.isCustomer("", "C-04"))
+        assertFalse(ReceiptDay.isCustomer("Priya", null))
+    }
+
+    @Test fun `a number is also a table's, and a receipt's from three digits`() {
+        assertTrue(found("4", table = "4"))
+        assertTrue(found("4", table = "T4"))
+        assertFalse(found("4", table = "14"))
+        // one or two digits are a customer or a table, not a piece of a receipt number
+        assertFalse(found("12", no = "C-05"))
+        assertTrue(found("123", no = "C-05"))
+        assertTrue(found("000123"))
+        assertTrue(found("t1-000123"))
+    }
+
+    @Test fun `words find who and where`() {
+        assertTrue(found("pri", words = listOf("Priya", null)))
+        assertTrue(found("terr", table = "Terrace 2"))
+        assertFalse(found("zed", no = "C-05", table = "4", words = listOf("Priya")))
+        assertTrue(found("", no = null))
+    }
+
+    // ---- status and filters ----
+
+    @Test fun `some money back is part refunded, all of it is cancelled`() {
+        assertEquals(Status.Paid, ReceiptDay.status(43_000, 0, 0))
+        assertEquals(Status.Part, ReceiptDay.status(43_000, 5_000, 1))
+        assertEquals(Status.Cancelled, ReceiptDay.status(43_000, 43_000, 2))
+        // a receipt that came to nothing, given back
+        assertEquals(Status.Cancelled, ReceiptDay.status(0, 0, 1))
+        assertEquals(Status.Paid, ReceiptDay.status(0, 0, 0))
+    }
+
+    @Test fun `a delivery is with the takeaways, a table wins over all`() {
+        assertEquals(Kind.Takeaway, ReceiptDay.kind("takeaway", false, "A-01"))
+        assertEquals(Kind.Takeaway, ReceiptDay.kind("delivery", false, "D-01"))
+        assertEquals(Kind.Quick, ReceiptDay.kind("counter", false, "C-01"))
+        assertEquals(Kind.Table, ReceiptDay.kind("dine", false, null))
+        assertEquals(Kind.Table, ReceiptDay.kind("counter", true, null))
+        // its order type is gone from the back office
+        assertEquals(Kind.Takeaway, ReceiptDay.kind(null, false, "A-01"))
+        assertEquals(Kind.Quick, ReceiptDay.kind(null, false, null))
+    }
+
+    @Test fun `without the permission a person sees their own`() {
+        assertTrue(ReceiptDay.sees(true, "ben", "Ben", "aisha", "Aisha"))
+        assertTrue(ReceiptDay.sees(false, "ben", "Ben", "ben", "Aisha"))
+        assertTrue(ReceiptDay.sees(false, "ben", "Ben", "aisha", "Ben"))
+        assertFalse(ReceiptDay.sees(false, "ben", "Ben", "aisha", "Aisha"))
+        // nobody known on either side is not a match
+        assertFalse(ReceiptDay.sees(false, null, null, null, null))
+    }
+
+    // ---- the kitchen ----
+
+    @Test fun `the kitchen is told while it may still be cooking`() {
+        val now = 100 * 3_600_000L
+        assertTrue(ReceiptDay.cooking(listOf(Cooking(now - 600_000, false)), now))
+        assertTrue(ReceiptDay.cooking(listOf(Cooking(now - 600_000, true), Cooking(now - 600_000, false)), now))
+        assertFalse(ReceiptDay.cooking(listOf(Cooking(now - 600_000, true)), now))
+        assertFalse(ReceiptDay.cooking(listOf(Cooking(now - 3 * 3_600_000L, false)), now))
+        assertFalse(ReceiptDay.cooking(listOf(Cooking(null, false)), now))
+    }
+
+    // ---- an edit: only the difference changes hands ----
+
+    @Test fun `what is added alone is paid for alone`() {
+        assertTrue(EditNote("order 05").says(30_000).contains("pays only for what is added"))
+    }
+
+    @Test fun `taken off and added is one difference, whichever way it goes`() {
+        val e = EditNote("order 05", credit = 20_000, by = "Cash")
+        assertTrue(e.says(0), e.says(0).startsWith("Rs 200.00 taken off order 05 (Cash) is still in the drawer"))
+        assertTrue(e.says(30_000), e.says(30_000).startsWith("Take Rs 100.00 from the customer"))
+        assertTrue(e.says(15_000), e.says(15_000).startsWith("Give the customer Rs 50.00 back"))
+        assertTrue(e.says(20_000), e.says(20_000).startsWith("No money changes hands"))
+    }
+
+    // Rs 200 back in cash and Rs 300 on the card are two sums: the drawer
+    // would be Rs 200 over if only Rs 100 were taken on the card.
+    @Test fun `paid another way, the difference is not what changes hands`() {
+        val e = EditNote("order 05", credit = 20_000, by = "Cash")
+        for (due in listOf(30_000L, 15_000L, 20_000L)) {
+            assertTrue(e.says(due), e.says(due).endsWith("Paid another way than Cash: take it all, and give the Rs 200.00 back."))
+        }
+    }
+
+    // ---- what is left to make and hand over ----
+
+    @Test fun `the board shows what is left of a line, and not one that is all given back`() {
+        val line = com.restopos.core.database.TicketLineEntity(id = "l", tenant_id = "t", ticket_id = "o", item_id = null, name_snapshot = "Tea", qty = 3000, unit_price = 100, paid = true)
+        val info = LineInfo(line, "", 600)
+        assertEquals(3, info.less(0)!!.units)
+        assertEquals(1 to 200L, info.less(2000)!!.let { it.units to it.amount })
+        assertNull(info.less(3000))
+    }
+}

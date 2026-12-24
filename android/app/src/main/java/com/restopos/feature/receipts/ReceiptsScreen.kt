@@ -350,17 +350,19 @@ fun ReceiptsScreen(vm: ReceiptsViewModel = hiltViewModel(), onExchange: (() -> U
 }
 
 // A receipt's details over whatever screen asked for them (Settings, Payments).
+// look: only to look at and print; what is done to it is done where it was
+// opened from (a restaurant's Receipts, DayReceiptsScreen).
 @Composable
-fun ReceiptDialog(vm: ReceiptsViewModel) {
+fun ReceiptDialog(vm: ReceiptsViewModel, look: Boolean = false) {
     val open by vm.open.collectAsState()
     val types by vm.types.collectAsState()
     val busy by vm.busy.collectAsState()
     val time = remember { DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT) }
-    open?.let { d -> Detail(d, types, busy, vm, time) }
+    open?.let { d -> Detail(d, types, busy, vm, time, look = look) }
 }
 
 @Composable
-private fun Detail(d: ReceiptDetail, types: List<PaymentTypeEntity>, busy: Boolean, vm: ReceiptsViewModel, time: DateFormat, exchange: Boolean = false) {
+private fun Detail(d: ReceiptDetail, types: List<PaymentTypeEntity>, busy: Boolean, vm: ReceiptsViewModel, time: DateFormat, exchange: Boolean = false, look: Boolean = false) {
     val r = d.receipt
     val retail by vm.retail.collectAsState()
     val names by vm.names.collectAsState()
@@ -435,7 +437,7 @@ private fun Detail(d: ReceiptDetail, types: List<PaymentTypeEntity>, busy: Boole
                         Text(Money.format(list.sumOf { it.amount }), color = Pos.Text2, fontSize = 14.sp)
                         // what an exchange settled with returned goods, a credit note covered or a deposit paid
                         // was never money taken here: there is nothing to correct (the server refuses it too)
-                        if (r.type == "sale" && names[type]?.kind !in setOf("exchange", "credit_note", "deposit", "account")) {
+                        if (!look && r.type == "sale" && names[type]?.kind !in setOf("exchange", "credit_note", "deposit", "account")) {
                             Text("Change", Modifier.clickable { correcting = type }.padding(start = 12.dp, top = 6.dp, bottom = 6.dp), color = Pos.Link, fontSize = 14.sp)
                         }
                     }
@@ -464,7 +466,7 @@ private fun Detail(d: ReceiptDetail, types: List<PaymentTypeEntity>, busy: Boole
         confirmButton = {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 // a shop that does not refund has only Exchange, and only where an exchange can go on (the Receipts screen)
-                if (d.canRefund && (refunds || d.onBill > 0 || (retail && exchange))) {
+                if (!look && d.canRefund && (refunds || d.onBill > 0 || (retail && exchange))) {
                     OutlinedButton(onClick = { refunding = true }, enabled = !busy) { Text(if (refunds) "Refund" else if (d.onBill > 0) "Return" else "Exchange", color = Pos.Pink) }
                 }
                 Button(onClick = { vm.reprint(r.id) }, enabled = !busy) { Text("Print again") }

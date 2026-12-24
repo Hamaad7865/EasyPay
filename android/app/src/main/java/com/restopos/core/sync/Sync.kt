@@ -58,6 +58,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
@@ -321,6 +322,8 @@ private val OFFICE_CLEARED = stringPreferencesKey("office_cleared")
 private val PENDING_TABLE = stringPreferencesKey("pending_table")
 private val PENDING_COVERS = intPreferencesKey("pending_covers")
 private val PENDING_DINING = stringPreferencesKey("pending_dining")
+private val PENDING_EDIT = stringPreferencesKey("pending_edit")
+private val EDITS = stringPreferencesKey("order_edits")
 private val PERIOD_SEQ = intPreferencesKey("period_seq")
 private val PAY_CHECK = intPreferencesKey("pay_check")
 private val SPLIT_SHARES = stringPreferencesKey("split_shares")
@@ -497,6 +500,7 @@ class SessionStore(private val context: Context) {
         store.edit {
             if (id == null) it.remove(PENDING_TABLE) else it[PENDING_TABLE] = id
             if (id == null || covers == null) it.remove(PENDING_COVERS) else it[PENDING_COVERS] = covers
+            it.remove(PENDING_EDIT)
         }
     }
     suspend fun pendingDiscount(): String? = store.data.map { it[PENDING_DISCOUNT] }.first()
@@ -507,8 +511,23 @@ class SessionStore(private val context: Context) {
     // used when the first item creates the order.
     suspend fun pendingDining(): String? = store.data.map { it[PENDING_DINING] }.first()
     suspend fun setPendingDining(id: String?) {
-        store.edit { if (id == null) it.remove(PENDING_DINING) else it[PENDING_DINING] = id }
+        store.edit { if (id == null) it.remove(PENDING_DINING) else it[PENDING_DINING] = id; it.remove(PENDING_EDIT) }
     }
+    // An order already paid is being changed and what is added goes on a new
+    // one (EditNote, as JSON): kept until the first item makes that order, and
+    // then with it, so that its strip says what to take or give back however
+    // long it waits. Another order started instead lets go of it: whatever
+    // sets a pending table or type clears it, so it is set last.
+    suspend fun pendingEdit(): String? = store.data.map { it[PENDING_EDIT] }.first()
+    suspend fun setPendingEdit(json: String?) { store.edit { if (json == null) it.remove(PENDING_EDIT) else it[PENDING_EDIT] = json } }
+    // by order, the last twenty
+    suspend fun setEdit(ticketId: String, json: String) {
+        store.edit { it[EDITS] = Json.encodeToString(EDITS_MAP, ((editsOf(it[EDITS]) - ticketId).entries.toList().takeLast(19).associate { e -> e.key to e.value }) + (ticketId to json)) }
+    }
+    private val EDITS_MAP = kotlinx.serialization.builtins.MapSerializer(kotlinx.serialization.serializer<String>(), kotlinx.serialization.serializer<String>())
+    private fun editsOf(text: String?): Map<String, String> = text?.let { t -> runCatching { Json.decodeFromString(EDITS_MAP, t) }.getOrNull() } ?: emptyMap()
+    // the note of the order on the register, or of the one about to be started
+    val editFlow: Flow<String?> = store.data.map { d -> d[ACTIVE_TICKET]?.let { editsOf(d[EDITS])[it] } ?: d[PENDING_EDIT]?.takeIf { d[ACTIVE_TICKET] == null } }.distinctUntilChanged()
     // Bills issued since the last day closing, for "start again each day".
     suspend fun periodSeq(): Int = store.data.map { it[PERIOD_SEQ] ?: 0 }.first()
     suspend fun setPeriodSeq(n: Int) { store.edit { it[PERIOD_SEQ] = n } }

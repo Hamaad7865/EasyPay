@@ -218,7 +218,9 @@ class ScreenLink @Inject constructor(
     private suspend fun standing(put: List<com.restopos.core.database.KdsPartEntity>): List<WireMark> =
         Parts.standing(
             put.flatMap { Parts.lineIds(it) }.distinct().mapNotNull { id ->
-                db.tickets().line(id)?.let { Triple(id, it.kitchen_done, it.voided_at != null || it.deleted_at != null) }
+                db.tickets().line(id)?.let {
+                    // one taken off after it was paid is off its kitchen ticket (Kitchen.stopped): gone, as a voided one is
+                    Triple(id, it.kitchen_done, it.voided_at != null || it.deleted_at != null || it.kds_id == null) }
             },
         )
 

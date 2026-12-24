@@ -59,6 +59,17 @@ object Parts {
         )
     }
 
+    // Fewer of a line: some of it was taken off an order already paid
+    // (Kitchen.stopped). The part is written again with what is left and put
+    // again. Null when the part does not hold the line, or none of it would be
+    // left (it is then struck through, as any line taken off).
+    fun fewer(part: KdsPartEntity, lineId: String, units: Int): KdsPartEntity? {
+        if (units <= 0 || lineId !in lineIds(part) || part.bumped_at != null) return null
+        val t = Wire.decodeTicket(part.payload) ?: return null
+        if (t.lines.none { it.id == lineId && it.qty > units }) return null
+        return part.copy(payload = Wire.encodeTicket(t.copy(lines = t.lines.map { if (it.id == lineId) it.copy(qty = it.qty - units) else it })), delivered = false)
+    }
+
     // the order's lines a part holds
     fun lineIds(part: KdsPartEntity): List<String> =
         runCatching { Json.parseToJsonElement(part.line_ids).jsonArray.map { it.jsonPrimitive.content } }.getOrDefault(emptyList())

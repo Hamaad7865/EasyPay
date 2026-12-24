@@ -680,7 +680,7 @@ class PayViewModel @Inject constructor(
 
 // Hands the receipt to the tablet's own mail or message app. Nothing is sent
 // from here: the cashier sees it leave in that app.
-private fun share(context: Context, text: String, subject: String, to: String?, whatsapp: Boolean): String? {
+internal fun share(context: Context, text: String, subject: String, to: String?, whatsapp: Boolean): String? {
     val intents = ArrayList<Intent>()
     if (whatsapp) {
         val digits = to?.filter { it.isDigit() }.orEmpty()

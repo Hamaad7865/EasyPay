@@ -434,9 +434,11 @@ class OrderOps @Inject constructor(
     // note: the part kept for the customer on a credit note (server 0109),
     // written here with its refund, under the refund's own number.
     // quiet: nothing is printed or sent here; whoever asked does both.
+    // openDrawer: off while the money stays in it, to be settled with what the
+    // customer takes instead (takeBack, EditNote).
     suspend fun refund(
         receiptId: String, reason: String, paymentTypeId: String, approver: StaffMember? = null, picks: Map<String, Int>? = null, restock: Boolean = true,
-        toExchange: Long = 0, quiet: Boolean = false, note: NoteSpec? = null,
+        toExchange: Long = 0, quiet: Boolean = false, note: NoteSpec? = null, openDrawer: Boolean = true,
     ): Result<ReceiptEntity> = runCatching {
         require(reason.isNotBlank()) { "Say why it is refunded" }
         val orig = db.ops().receipt(receiptId) ?: error("That receipt is not on this tablet")
@@ -632,7 +634,7 @@ class OrderOps @Inject constructor(
         }
         if (!quiet) {
             pushNow(context)
-            val drawer = type.opens_drawer && (rest > 0 || offBill == 0L)
+            val drawer = openDrawer && type.opens_drawer && (rest > 0 || offBill == 0L)
             if (issued == null) {
                 docs.print(doc, openDrawer = drawer).onFailure { printing.report(it.message ?: "The refund slip did not print") }
             } else {
@@ -646,6 +648,32 @@ class OrderOps @Inject constructor(
             }
         }
         refund
+    }
+
+    // A restaurant's receipt cancelled, or items taken off it once it is paid:
+    // the refund, and then the rest of the house is told. An issued receipt is
+    // never erased, so cancelling is giving back all that is left of it.
+    // tellKitchen: what came back is still being made: its printers get a VOID
+    // ticket, its screens strike it through. A takeaway leaves the board once
+    // nothing of its order is left. None of that can undo the refund, which is
+    // written first; a printer that does not answer is said on the screen.
+    suspend fun takeBack(
+        receiptId: String, reason: String, paymentTypeId: String, approver: StaffMember? = null, picks: Map<String, Int>? = null, tellKitchen: Boolean = true, openDrawer: Boolean = true,
+    ): Result<ReceiptEntity> = refund(receiptId, reason, paymentTypeId, approver, picks, openDrawer = openDrawer).onSuccess { back ->
+        runCatching {
+            val t = db.tickets().ticket(back.ticket_id) ?: return@runCatching
+            val all = db.tickets().allLines(t.id).filter { it.voided_at == null }
+            val gone = if (all.isEmpty()) emptyMap() else db.service().givenBack(all.map { it.id }, 0).associate { it.line_id to it.total.toInt() }
+            // the board first: an order with nothing left is not "ready" because its last ticket went
+            if (t.stage != null && t.stage != "done" && all.isNotEmpty() && all.all { it.paid && (gone[it.id] ?: 0) >= it.qty }) tickets.setStage(t.id, "done")
+            if (!tellKitchen) return@runCatching
+            val lines = db.receipts().lines(back.id).mapNotNull { r ->
+                val l = r.ticket_line_id?.let { id -> all.firstOrNull { it.id == id } }?.takeIf { it.sent_to_kitchen_at != null } ?: return@mapNotNull null
+                kitchen.stopped(l, r.qty, (gone[l.id] ?: 0) >= l.qty)
+                l.copy(qty = r.qty)
+            }
+            if (lines.isNotEmpty()) printing.scope.launch { runCatching { docs.kitchen(t, lines, "VOID").errors.forEach { printing.report(it) } } }
+        }.onFailure { printing.report("The refund is made, but the kitchen was not told: ${it.message ?: "tell it yourself"}") }
     }
 
     // A bill rung up under the wrong payment type. The amount never changes;

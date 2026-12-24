@@ -129,6 +129,19 @@ data class UnpaidOrderRow(
     val due: Long,
 )
 
+// A receipt in the day's list, with the order it paid (ReceiptDao.ofDay).
+data class DayReceipt(
+    @androidx.room.Embedded val receipt: ReceiptEntity,
+    val order_no: String?,
+    val table_id: String?,
+    val order_name: String?,
+    val dining_id: String?,
+    val opened_by: String?,
+    val order_customer: String?,
+    val back: Long,
+    val refunds: Int,
+)
+
 @Dao
 interface ReceiptDao {
     @Insert(onConflict = OnConflictStrategy.ABORT)
@@ -152,6 +165,33 @@ interface ReceiptDao {
            ORDER BY device_time DESC LIMIT :limit""",
     )
     fun find(store: String, device: String?, q: String, limit: Int = 200): Flow<List<ReceiptEntity>>
+
+    // A restaurant's receipts of one of its days (ReceiptDay.window), newest
+    // first and every one of them: each sale with its order, and how much of
+    // it was given back in how many refunds. An order that is not on this
+    // tablet (a receipt that came back from the server) leaves its part null.
+    @Query(
+        """SELECT r.*, t.order_no AS order_no, t.table_id AS table_id, t.name AS order_name, t.dining_option_id AS dining_id, t.opened_by AS opened_by,
+                  t.customer_id AS order_customer, COALESCE(b.total, 0) AS back, COALESCE(b.n, 0) AS refunds
+           FROM receipts r LEFT JOIN tickets t ON t.id = r.ticket_id
+           LEFT JOIN (SELECT refund_of, SUM(total) AS total, COUNT(*) AS n FROM receipts
+                      WHERE type = 'refund' AND deleted_at IS NULL AND refund_of IS NOT NULL AND device_time > :from GROUP BY refund_of) b ON b.refund_of = r.id
+           WHERE r.store_id = :store AND r.device_id = :device AND r.type = 'sale' AND r.deleted_at IS NULL
+             AND r.device_time > :from AND r.device_time <= :to
+           ORDER BY r.device_time DESC, r.rowid DESC""",
+    )
+    fun ofDay(store: String, device: String, from: Long, to: Long): Flow<List<DayReceipt>>
+
+    // What was given back in a period, whichever day its sale was: it left the drawer then.
+    @Query("SELECT COALESCE(SUM(total), 0) FROM receipts WHERE device_id = :device AND type = 'refund' AND deleted_at IS NULL AND device_time > :from AND device_time <= :to")
+    fun givenBack(device: String, from: Long, to: Long): Flow<Long>
+
+    @Query("SELECT * FROM receipts WHERE refund_of = :id AND deleted_at IS NULL ORDER BY device_time")
+    suspend fun refundsOf(id: String): List<ReceiptEntity>
+
+    // The bills an order was paid in, first to last: more than one when it was split.
+    @Query("SELECT id FROM receipts WHERE ticket_id = :ticket AND type = 'sale' AND deleted_at IS NULL ORDER BY device_time, rowid")
+    suspend fun billsOf(ticket: String): List<String>
 
     // The receipt this till issued last, a sale's or a refund's: what "Reprint
     // last receipt" prints. An exchange writes its refund and then its sale

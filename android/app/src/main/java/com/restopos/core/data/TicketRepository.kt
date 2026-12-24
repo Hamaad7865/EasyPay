@@ -20,8 +20,10 @@ import com.restopos.core.sync.pushNow
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -116,6 +118,9 @@ class TicketRepository @Inject constructor(
         val id = Uuid7.next()
         // the table picked on the floor plan, if this order is for one
         val table = session.pendingTable()
+        // what is added to an order already paid (addTo)
+        val editText = session.pendingEdit()
+        val edit = editText?.let { runCatching { Json.decodeFromString<EditNote>(it) }.getOrNull() }
         val covers = session.pendingCovers()
         // and the order type picked when it was started (Dine in, Take away)
         val type = session.pendingDining()?.let { db.ops().dining(it) }?.takeIf { it.deleted_at == null } ?: if (table != null) dineType() else null
@@ -127,7 +132,9 @@ class TicketRepository @Inject constructor(
         // delivery also goes on the board: new, and due when the kitchen has had its time.
         val no = if (table == null) {
             val held = CustomerNumber.held(db.tickets().openOrderNumbers(store))
-            CustomerNumber.label(series(kind), CustomerNumber.next(held) { session.nextCustomer() })
+            // what is added to an order already paid is called by the number its customer was given
+            edit?.no?.takeIf { CustomerNumber.digits(it)?.toIntOrNull().let { n -> n != null && n !in held } }?.let { CustomerNumber.relabel(it, series(kind)) }
+                ?: CustomerNumber.label(series(kind), CustomerNumber.next(held) { session.nextCustomer() })
         } else null
         val board = kind == "takeaway" || kind == "delivery"
         val due = if (board) System.currentTimeMillis() + PosSettings.parse(db.ops().settings()).prepMinutes * 60_000L * (if (kind == "delivery") 2 else 1) else null
@@ -135,6 +142,7 @@ class TicketRepository @Inject constructor(
             db.tickets().upsertTicket(TicketEntity(
                 id, tenant, store, table_id = table, dining_option_id = dining, covers = covers, opened_by = staff.id(),
                 order_no = no, due_at = due, stage = if (board) "new" else null, source = if (board) "Counter" else null,
+                name = edit?.name, phone = edit?.phone, address = edit?.address, customer_id = edit?.customer,
             ))
             db.outbox().enqueue(op("ticket.create", buildJsonObject {
                 put("id", id); put("store_id", store); table?.let { put("table_id", it) }; covers?.let { put("covers", it) }
@@ -142,7 +150,14 @@ class TicketRepository @Inject constructor(
                 no?.let { put("order_no", it) }
                 if (board) { put("stage", "new"); put("source", "Counter"); due?.let { put("due_at", java.time.Instant.ofEpochMilli(it).toString()) } }
             }))
+            // who it is for, as a change of its details: what every server takes
+            if (edit != null && listOfNotNull(edit.name, edit.phone, edit.address, edit.customer).isNotEmpty()) db.outbox().enqueue(op("ticket.update_meta", buildJsonObject {
+                put("ticket_id", id)
+                edit.name?.let { put("name", it) }; edit.phone?.let { put("phone", it) }; edit.address?.let { put("address", it) }
+                edit.customer?.let { put("customer_id", it) }
+            }))
         }
+        if (editText != null) session.setEdit(id, editText)
         session.setActiveTicket(id)
         session.setPendingTable(null)
         session.setPendingDining(null)
@@ -243,7 +258,13 @@ class TicketRepository @Inject constructor(
     suspend fun setType(optionId: String): Result<Unit> = runCatching {
         val type = db.ops().dining(optionId) ?: error("That order type is gone")
         val t = activeTicket()
-        if (t == null) { session.setPendingDining(optionId); return@runCatching }
+        if (t == null) {
+            // what is being added to a paid order is still that, whatever kind it is made
+            val edit = session.pendingEdit()
+            session.setPendingDining(optionId)
+            session.setPendingEdit(edit)
+            return@runCatching
+        }
         setDining(optionId).getOrThrow()
         val board = type.kind == "takeaway" || type.kind == "delivery"
         val sent = db.tickets().lines(t.id).first().any { it.sent_to_kitchen_at != null }
@@ -290,6 +311,68 @@ class TicketRepository @Inject constructor(
     suspend fun counterTypeId(): String? {
         val types = db.catalog().diningOptions()
         return (types.firstOrNull { it.kind == "counter" } ?: types.firstOrNull { !it.needs_table && it.kind != "takeaway" && it.kind != "delivery" })?.id
+    }
+
+    // The note of an order that changes one already paid, for the order on the
+    // register or about to be started; null for any other (EditNote).
+    val edit: Flow<EditNote?> = session.editFlow.map { raw -> raw?.let { runCatching { Json.decodeFromString<EditNote>(it) }.getOrNull() } }
+
+    // Adding to an order that is paid. A paid receipt cannot take a line, so
+    // what is added is an order of its own: the kitchen gets only that, and
+    // the customer pays only for it. It is the same kind of order for the same
+    // customer, under the same number while that is still today's (`today`),
+    // and at the same table when nobody else sits there. An order that still
+    // has a bill to pay is simply opened: what is added goes on it.
+    // credit: what was taken off and is still in the drawer, and by which type.
+    suspend fun addTo(ticketId: String, today: Boolean, credit: Long = 0, by: String? = null): Result<Unit> = runCatching {
+        sell.check("ticket.create")
+        val was = db.tickets().ticket(ticketId) ?: error("That order is no longer on this tablet. Start a new order for what is added.")
+        val table = was.table_id?.let { db.tables().table(it) }
+        val label = table?.let { com.restopos.core.common.tableLabel(it.name) }
+        val note = EditNote(
+            order = label ?: CustomerNumber.digits(was.order_no)?.let { "order $it" } ?: was.name ?: "the first order",
+            no = was.order_no.takeIf { today }, customer = was.customer_id, name = was.name, phone = was.phone, address = was.address, credit = credit, by = by,
+        )
+        session.setPendingDiscount(null)
+        if (was.status == "open") {
+            select(ticketId)
+            session.setEdit(ticketId, Json.encodeToString(note))
+            return@runCatching
+        }
+        val free = table != null && db.tickets().openTicketForTable(table.id) == null
+        // the table has other guests by now: a counter order that says which table it was for
+        startOrder(if (table != null && !free) counterTypeId() else was.dining_option_id)
+        // no guests on it: they are counted on the first order
+        if (free) session.setPendingTable(table!!.id)
+        session.setPendingEdit(Json.encodeToString(if (table != null && !free) note.copy(name = was.name ?: label) else note))
+    }
+
+    // Same again: a new order with the items of one that was made, at what
+    // they cost now. What is off the menu or sold out is left off, and named
+    // in what comes back. Nothing of whose order it was is kept: it may be
+    // for the next customer.
+    suspend fun sameAgain(ticketId: String, lineIds: Set<String>): Result<List<String>> = runCatching {
+        sell.check("ticket.create")
+        val was = db.tickets().ticket(ticketId) ?: error("That order is no longer on this tablet")
+        val lines = db.tickets().allLines(ticketId).filter { it.id in lineIds }
+        require(lines.isNotEmpty()) { "That order is no longer on this tablet" }
+        val left = ArrayList<String>()
+        val ready = lines.mapNotNull { l ->
+            val item = l.item_id?.let { db.catalog().item(it) }?.takeIf { it.deleted_at == null && it.is_available && l.variant_id == null }
+            if (item == null) { left += l.name_snapshot; return@mapNotNull null }
+            val offered = db.catalog().modifiersForItem(item.id).associateBy { it.id }
+            val picks = db.tickets().lineMods(l.id).mapNotNull { m ->
+                val now = offered[m.modifier_id]
+                if (now == null) { left += "${m.name_snapshot} (${l.name_snapshot})"; null } else ModPick(now.id, now.name, now.price * m.qty, m.qty)
+            }
+            Triple(l, item, picks)
+        }
+        require(ready.isNotEmpty()) { "Nothing of that order can be sold now: ${left.joinToString(", ")}" }
+        val kind = was.dining_option_id?.let { db.ops().dining(it) }?.takeIf { it.deleted_at == null }
+        session.setPendingDiscount(null)
+        startOrder(if (kind == null || kind.kind == "dine" || was.table_id != null) counterTypeId() else kind.id)
+        ready.forEach { (l, item, picks) -> addItem(item.id, l.qty, picks, l.note, price = l.unit_price.takeIf { item.open_price }).onFailure { left += l.name_snapshot } }
+        left
     }
 
     // Brings a parked order back onto the register.

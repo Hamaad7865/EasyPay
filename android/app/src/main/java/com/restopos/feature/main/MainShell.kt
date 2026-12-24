@@ -386,6 +386,8 @@ class ShellViewModel @Inject constructor(
         then()
     }
 
+    val editing: StateFlow<com.restopos.core.data.EditNote?> = tickets.edit.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
     fun assign(b: BookingEntity) { assigning.value = b; screen.value = Screen.Floor }
 
     fun setLang(code: String) = viewModelScope.launch { session.setLang(code) }
@@ -497,12 +499,13 @@ private class Nav(val screen: Screen, val icon: String, val label: () -> String)
 private val SERVICE = listOf(
     Nav(Screen.Floor, VI.Floor) { L.tables }, Nav(Screen.Order, VI.Bolt) { L.quick }, Nav(Screen.Takeaway, VI.Bag) { L.takeaway },
     Nav(Screen.Kitchen, VI.Screen) { L.kitchen }, Nav(Screen.Bookings, VI.Calendar) { L.bookings }, Nav(Screen.Orders, VI.Orders) { L.orders },
+    Nav(Screen.Receipts, VI.Receipt) { L.receipts },
 )
 // the service screens a restaurant's plan gives it
 private fun service(premium: Boolean) = if (premium) SERVICE else SERVICE.filter { it.screen !in PREMIUM_ONLY }
 private val BACK = listOf(
     Nav(Screen.Today, VI.Bars) { L.today }, Nav(Screen.Reports, VI.Note) { "Reports" }, Nav(Screen.Menu, VI.List) { L.menuStock }, Nav(Screen.Cash, VI.Cash) { L.cashDrawer },
-    Nav(Screen.Receipts, VI.Receipt) { L.receipts }, Nav(Screen.Customers, VI.People) { L.customers }, Nav(Screen.Settings, VI.Gear) { L.settings },
+    Nav(Screen.Customers, VI.People) { L.customers }, Nav(Screen.Settings, VI.Gear) { L.settings },
 )
 // A shop's till, after the approved "Sell" board: Sell, Receipts, Customers,
 // Products & stock, Today, More. More is the settings screen, which has the
@@ -544,6 +547,10 @@ fun MainShell(
     val more: MoreViewModel = hiltViewModel()
     // the receipts list is held here so that a receipt scanned on the sell screen can be opened on it
     val receipts: ReceiptsViewModel = hiltViewModel()
+    // a restaurant's receipts, a day at a time
+    val dayReceipts: com.restopos.feature.receipts.DayReceiptsViewModel = hiltViewModel()
+    // the order on the register changes one that is paid: what to take or give back
+    val editing by shell.editing.collectAsState()
     // a shop's deposits (0113): one for the shell, so a slip scanned on Sell opens its deposit
     val deposits: com.restopos.feature.retail.DepositsViewModel = hiltViewModel()
     val screen by shell.screen.collectAsState()
@@ -747,6 +754,7 @@ fun MainShell(
             mraSay?.let { say -> MraStrip(say) { shell.go(Screen.Settings) } }
             if (settingUp) SettingUpStrip { shell.go(Screen.Settings) }
             blocked?.let { b -> DayStrip(b, onOpenDay = onOpenPeriod, onClockIn = { shell.clockIn { open -> if (open) onOpenPeriod() } }) }
+            editing?.takeIf { inOrder }?.let { e -> EditStrip(e.says((orderUi.totals.total - orderUi.paid).coerceAtLeast(0))) }
             // Where the till goes once a sale is paid in full: from the payment
             // screen's last card, or straight from Fast on the sell or order screen.
             val paid: (String) -> Unit = { kind ->
@@ -786,10 +794,12 @@ fun MainShell(
                     Screen.Orders -> Box(Modifier.padding(top = 12.dp)) { OrdersScreen(onOpen = { shell.go(Screen.Order) }) }
                     Screen.Today -> { val vm: TodayViewModel = hiltViewModel(); TodayScreen(vm, if (retail) date else serviceLine, onReports = { shell.go(Screen.Reports) }) }
                     // the till's own reports, for a period: a receipt tapped in one opens where receipts are
-                    Screen.Reports -> { val vm: com.restopos.feature.reports.ReportsViewModel = hiltViewModel(); com.restopos.feature.reports.ReportsScreen(vm, onReceipt = { id -> receipts.showId(id); shell.go(Screen.Receipts) }) }
+                    Screen.Reports -> { val vm: com.restopos.feature.reports.ReportsViewModel = hiltViewModel(); com.restopos.feature.reports.ReportsScreen(vm, onReceipt = { id -> if (retail) receipts.showId(id) else dayReceipts.find(id); shell.go(Screen.Receipts) }) }
                     Screen.Menu -> { val vm: MenuViewModel = hiltViewModel(); MenuStockScreen(vm) }
                     Screen.Cash -> { val vm: CashViewModel = hiltViewModel(); CashScreen(vm, onOpenPeriod = onOpenPeriod, onClosed = onLock, onOrder = { shell.go(if (retail) Screen.Sell else Screen.Order) }) }
-                    Screen.Receipts -> Box(Modifier.padding(top = 12.dp)) { ReceiptsScreen(receipts, onExchange = { shell.go(Screen.Sell) }) }
+                    Screen.Receipts -> if (retail) Box(Modifier.padding(top = 12.dp)) { ReceiptsScreen(receipts, onExchange = { shell.go(Screen.Sell) }) }
+                    // a restaurant's: a day at a time, found by the customer's number
+                    else com.restopos.feature.receipts.DayReceiptsScreen(dayReceipts, receipts, onOrder = { shell.go(Screen.Order) })
                     Screen.Customers -> Box(Modifier.padding(top = 12.dp)) { CustomersScreen() }
                     Screen.Settings -> Box {
                         SettingsScreen(
@@ -1018,6 +1028,16 @@ private fun DayStrip(b: com.restopos.core.data.Blocked, onOpenDay: () -> Unit, o
             com.restopos.core.data.Offer.ClockIn -> VBtn("Clock in", height = 34.dp, radius = 10.dp, size = 14.sp, onClick = onClockIn)
             com.restopos.core.data.Offer.None -> Unit
         }
+    }
+}
+
+// An order that changes one already paid (EditNote): the one sum that changes
+// hands, over the order while it is made and paid.
+@Composable
+private fun EditStrip(text: String) {
+    Row(Modifier.fillMaxWidth().background(V.BlueWash).padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        VIcon(VI.Swap, 17.dp, V.BlueSoft)
+        T(text, 14.sp, 700, V.BlueSoft, Modifier.weight(1f), lines = 2)
     }
 }
 

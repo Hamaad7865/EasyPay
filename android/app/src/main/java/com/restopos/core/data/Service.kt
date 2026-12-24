@@ -46,6 +46,14 @@ data class LineInfo(val line: TicketLineEntity, val mods: String, val amount: Lo
     val units: Int get() = (line.qty + 500) / 1000
     // add-ons and the kitchen note on one line
     val detail: String get() = listOfNotNull(mods.ifBlank { null }, line.note?.ifBlank { null }).joinToString(" · ")
+    // What is left of it once some was given back after it was paid (back, in
+    // thousandths): what the board and the kitchen still have to make and hand
+    // over. Null when none of it is.
+    fun less(back: Int): LineInfo? = when {
+        back <= 0 -> this
+        back >= line.qty -> null
+        else -> copy(line = line.copy(qty = line.qty - back), amount = amount * (line.qty - back) / line.qty)
+    }
 }
 
 // What an item's sheet needs for its second page (ServiceRepository.itemMore).
@@ -155,14 +163,16 @@ class ServiceRepository @Inject constructor(
 
     // Every order in progress in this store, newest first.
     fun orders(store: String): Flow<List<OrderInfo>> = combine(
-        db.tickets().openTickets(store), db.service().board(store), db.service().liveLines(store), db.tables().tables(store), db.ops().settingsFlow(),
+        db.tickets().openTickets(store), db.service().board(store),
+        combine(db.service().liveLines(store), db.service().givenBackLive(store)) { rows, back -> rows to back.associate { it.line_id to it.total.toInt() } },
+        db.tables().tables(store), db.ops().settingsFlow(),
     ) { open, board, lines, tables, settings -> Quad(open + board.filter { b -> open.none { it.id == b.id } }, lines, tables, settings) }
-        .mapLatest { (ts, rows, tables, settings) ->
+        .mapLatest { (ts, live, tables, settings) ->
             val pct = PosSettings.parse(settings).servicePct
             val types = db.catalog().diningOptions().associateBy { it.id }
             val tableById = tables.associateBy { it.id }
             val names = HashMap<String, String?>()
-            val info = describe(rows).groupBy { it.line.ticket_id }
+            val info = describe(live.first).mapNotNull { it.less(live.second[it.line.id] ?: 0) }.groupBy { it.line.ticket_id }
             ts.map { t ->
                 val type = t.dining_option_id?.let { types[it] ?: db.ops().dining(it) }
                 val kind = type?.kind ?: if (t.table_id != null) "dine" else "counter"
