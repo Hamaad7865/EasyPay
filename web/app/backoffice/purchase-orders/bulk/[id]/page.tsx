@@ -5,6 +5,7 @@ import { readTenant } from "@/lib/db";
 import { act, Refused, text, UUID } from "@/lib/action";
 import { branches } from "@/lib/branch";
 import { BULK_STATUS, type BulkStatus, splitNow } from "@/lib/bulk";
+import { cancelBulk, fillLow, saveBulk, sendBulk, splitBulk } from "@/lib/bulk-orders";
 import { ORDER_STATUS, ORDER_TONE, type OrderStatus } from "@/lib/orders";
 import { loadSettings, money } from "@/lib/settings";
 import { units } from "@/lib/stock";
@@ -34,16 +35,15 @@ async function save(f: FormData) {
     const day = String(f.get("expected") ?? "");
     const then = String(f.get("then") ?? "");
     const lines = orderLinesOf(f);
+    const who = { tenant: ctx.tenantId, employee: ctx.employeeId };
     return told(async () => {
-      await c.query(`select bulk_save($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb)`, [
-        ctx.tenantId, ctx.employeeId, id, supplier, deliver, deliver === "one" ? to : null, DAY.test(day) ? day : null, text(f, "note", 200) || null, JSON.stringify(lines),
-      ]);
+      await saveBulk(c, who, { id, supplier, deliver, deliverTo: to, expected: DAY.test(day) ? day : null, note: text(f, "note", 200), lines });
       if (then === "low") {
-        const n = (await c.query(`select bulk_fill_low($1, $2, $3) as n`, [ctx.tenantId, ctx.employeeId, id])).rows[0].n as number;
+        const n = await fillLow(c, who, id);
         return n === 0 ? "Saved. No branch is at or below its reorder level for anything else of this supplier's." : `Saved, and ${n} ${n === 1 ? "quantity" : "quantities"} added from what the branches are low on. Check them.`;
       }
       if (then === "send") {
-        const n = (await c.query(`select bulk_send($1, $2, $3) as n`, [ctx.tenantId, ctx.employeeId, id])).rows[0].n as number;
+        const n = await sendBulk(c, who, id);
         return `Order sent. Print it, or save it as a PDF, for the supplier. ${deliver === "one" ? "The branch it is delivered to receives it, then its parts are sent on from here." : n === 1 ? "The branch receives it." : `Each of the ${n} branches receives its own part.`}`;
       }
       return "Order saved.";
@@ -56,7 +56,7 @@ async function cancel(f: FormData) {
   const id = String(f.get("id") ?? "");
   await act("stock.receive", `${PATH}/${id}`, async (c, ctx) => {
     if (!UUID.test(id)) throw gone();
-    await told(() => c.query(`select bulk_cancel($1, $2, $3)`, [ctx.tenantId, ctx.employeeId, id]));
+    await told(() => cancelBulk(c, { tenant: ctx.tenantId, employee: ctx.employeeId }, id));
     return "Order cancelled, at every branch.";
   });
 }
@@ -67,7 +67,7 @@ async function split(f: FormData) {
   await act("stock.adjust", `${PATH}/${id}`, async (c, ctx) => {
     if (!UUID.test(id)) throw gone();
     const lines = splitLinesOf(f);
-    const n = (await told(() => c.query(`select bulk_split($1, $2, $3, $4::jsonb, $5) as n`, [ctx.tenantId, ctx.employeeId, id, JSON.stringify(lines), Number(f.get("seen")) || 0]))).rows[0].n as number;
+    const n = await told(() => splitBulk(c, { tenant: ctx.tenantId, employee: ctx.employeeId }, id, lines, Number(f.get("seen")) || 0));
     return n === 1 ? "Sent: 1 transfer is on its way. The branch receives it when it arrives." : `Sent: ${n} transfers are on their way. Each branch receives its own when it arrives.`;
   });
 }

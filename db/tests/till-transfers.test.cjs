@@ -1,4 +1,5 @@
-// till-transfers.test.cjs — stock between branches, from a till (migration 0163).
+// till-transfers.test.cjs — stock between branches, from a till (till-transfers.ts, which hello.ts answers a till with, and the rules in
+// web/lib/stock-between.ts).
 // What a till is told of the other branches (how many, never what it cost), and what it sends: a branch asks another,
 // is answered with a transfer or declined, receives what was sent and says what did not arrive, and calls back what
 // nobody received. Each is done once however often it is sent, someone who may not needs the word of someone who may,
@@ -11,6 +12,7 @@ const fs = require('fs');
 const path = require('path');
 const { Client } = require('pg');
 const devguard = require('./require-dev.cjs');
+const { code } = require('./page.cjs');
 
 let failures = 0;
 function check(name, cond, extra) {
@@ -57,17 +59,19 @@ const fixture = (name) => JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtu
     const level = async (st, it, va = null) => (await one(`select qty from stock_levels where tenant_id = $1 and store_id = $2 and item_id = $3 and variant_id is not distinct from $4`, [tid, st, it, va]))?.qty ?? 0;
 
     // ---- as a till ----
+    const api = code(c, { tenantId: tid, employeeId: owner, mode: 'retail' }, '../till-transfers.ts');
+    const { sendTransfer } = code(c, { tenantId: tid, employeeId: owner, mode: 'retail' }, 'lib/stock-between.ts');
     const asTill = async (t, fn) => {
       await c.query('set local role app_user');
       await c.query(`select set_config('app.tenant_id', $1, true)`, [t]);
       try { return await fn(); } finally { await c.query('reset role'); await c.query(`select set_config('app.tenant_id', '', true)`); }
     };
     const push = async (type, payload, who = owner, opId = id()) => {
-      const r = (await asTill(tid, () => one(`select sync_push($1, $2::jsonb) as r`, [owner, JSON.stringify([{ op_id: opId, type, payload, employee_id: who }])]))).r[0];
+      const [r] = await asTill(tid, () => api.push(c, tid, owner, [{ op_id: opId, type, payload, employee_id: who }]));
       return { said: r.status + (r.code ? ':' + r.code : ''), data: r.data, op: opId };
     };
-    const board = (st, t = tid) => asTill(t, async () => (await one(`select till_transfers($1) as r`, [st])).r);
-    const other = (st, it, t = tid) => asTill(t, async () => (await one(`select till_other_stock($1,$2) as r`, [st, it])).r);
+    const board = (st, t = tid) => asTill(t, () => api.transfersOf(c, st));
+    const other = (st, it, t = tid) => asTill(t, async () => (await api.otherStock(c, st, it)).branches);
     const sum = (r) => r.said + ' ' + JSON.stringify(r.data);
 
     // ---- what the others hold ----
@@ -183,20 +187,48 @@ const fixture = (name) => JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtu
     check('D5 a till says no other answer', r.said === 'rejected:bad-payload', sum(r));
 
     // ---- an old paper goes from the list; one on its way does not ----
-    await c.query(`set local session_replication_role = replica`);
+    await c.query(`alter table stock_transfers disable trigger trg_no_update`);
     await c.query(`update stock_transfers set created_at = now() - interval '40 days', closed_at = case when status = 'sent' then null else now() - interval '30 days' end where tenant_id = $1`, [tid]);
-    await c.query(`set local session_replication_role = origin`);
+    await c.query(`alter table stock_transfers enable trigger trg_no_update`);
     check('L1 what was closed a month ago is not listed', (await board(annex)).transfers.length === 0);
     const t3 = id();
     await push('transfer.send', { id: t3, store_id: annex, to_store_id: third, note: '', lines: [{ item_id: mug, variant_id: '', qty: 1000 }] }, annexMgr);
-    await c.query(`set local session_replication_role = replica`);
+    await c.query(`alter table stock_transfers disable trigger trg_no_update`);
     await c.query(`update stock_transfers set created_at = now() - interval '40 days' where id = $1`, [t3]);
-    await c.query(`set local session_replication_role = origin`);
+    await c.query(`alter table stock_transfers enable trigger trg_no_update`);
     check('L2 what is still on its way is, however old', (await board(third)).transfers.map((x) => x.id).join() === t3);
 
-    // the back office's own way of doing these (0161) is the same functions
-    const viaPage = (await one(`select stock_transfer_send($1,$2,$3,$4,$5::jsonb,null,null) as id`, [tid, annexMgr, annex, main, JSON.stringify([{ item: mug, variant: null, qty: 1000 }])])).id;
+    // the back office does these with the same rules
+    const viaPage = (await asTill(tid, () => sendTransfer(c, { tenant: tid, employee: annexMgr }, { from: annex, to: main, lines: [{ item: mug, variant: null, qty: 1000 }] }))).id;
     check('P1 a transfer made in the back office is received on the till', (await push('transfer.receive', { id: viaPage, lines: [] }, mainRec)).said === 'applied' && (await level(main, mug)) === 3500);
+
+    // ---- in one batch with what sync_push does ----
+    const t4 = id(), who = id(), again = id();
+    const op = (type, payload, opId = id()) => ({ op_id: opId, type, payload, employee_id: annexMgr });
+    const one4 = { id: t4, store_id: annex, to_store_id: main, note: '', lines: [{ item_id: mug, variant_id: '', qty: 1000 }] };
+    const batch = [op('customer.upsert', { id: who, name: 'Mia' }), op('transfer.send', one4, again), op('nothing.known', {}), op('transfer.send', one4, again), op('transfer.cancel', { id: t4 })];
+    let out = await asTill(tid, () => api.push(c, tid, owner, batch));
+    check('M1 each is answered in its place, whichever way it goes', out.map((x) => x.status + (x.code ? ':' + x.code : '')).join() === 'applied,applied,rejected:unknown-op,applied,applied'
+      && out.every((x, n) => x.op_id === batch[n].op_id) && out[3].replayed === true, JSON.stringify(out));
+    check('M2 and all of it was done', (await one(`select count(*)::int as n from customers where id = $1`, [who])).n === 1 && (await one(`select status from stock_transfers where id = $1`, [t4])).status === 'cancelled');
+    // what goes through the database alone is not touched on the way
+    const asked = [];
+    const spy = { query: (sql, params) => { asked.push(sql); return c.query(sql, params); } };
+    await asTill(tid, () => api.push(spy, tid, owner, [op('nothing.known', {}), op('nothing.known', {})]));
+    check('M3 a batch with no transfer in it goes to sync_push whole', asked.length === 1 && asked[0].includes('sync_push'), JSON.stringify(asked));
+    // the database is busy at a transfer: it and all that follows wait, and what went before stands
+    const busy = { query: (sql, params) => (sql.includes('stock_level_for') ? c.query(`do $x$ begin raise exception 'busy' using errcode = '55P03'; end $x$`) : c.query(sql, params)) };
+    const t5 = id(), late = [op('customer.upsert', { id: id(), name: 'Leo' }), op('transfer.send', { ...one4, id: t5 }), op('customer.upsert', { id: id(), name: 'Zoe' })];
+    out = await asTill(tid, () => api.push(busy, tid, owner, late));
+    check('M4 a busy database: what follows is sent again, in its order', out.map((x) => x.status).join() === 'applied,retry,retry' && out.every((x, n) => x.op_id === late[n].op_id), JSON.stringify(out));
+    out = await asTill(tid, () => api.push(c, tid, owner, late));
+    check('M4 and then it is done once', out.map((x) => x.status + !!x.replayed).join() === 'appliedtrue,appliedfalse,appliedfalse', JSON.stringify(out));
+    // a connection that is cut is no answer: the push fails whole, and nothing says rejected
+    const cut = { query: (sql, params) => (sql.includes('stock_move(') ? Promise.reject(Object.assign(new Error('Connection terminated unexpectedly'), { code: 'EPIPE' })) : c.query(sql, params)) };
+    await c.query('savepoint cut');
+    const fell = await asTill(tid, () => api.push(cut, tid, owner, [op('transfer.send', { ...one4, id: id() })])).then(() => 'answered', (e) => e.message);
+    await c.query('rollback to savepoint cut');
+    check('M5 a cut connection is not an answer to the till', fell === 'Connection terminated unexpectedly', fell);
   } finally {
     await c.query('ROLLBACK');
     await c.end();

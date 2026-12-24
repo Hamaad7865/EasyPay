@@ -4,7 +4,7 @@ import { isLimited, onlyFor } from "@/lib/tenant";
 import { readTenant } from "@/lib/db";
 import { act, Refused, UUID } from "@/lib/action";
 import { branches, everyBranchOf, pickedOf } from "@/lib/branch";
-import { restockPlan } from "@/lib/restock";
+import { copyReorder, restockPlan } from "@/lib/restock";
 import { units } from "@/lib/stock";
 import { BranchPicker } from "../branch-picker";
 import { Submit } from "../busy";
@@ -13,7 +13,7 @@ import { Card, Empty, Flash, PageHead, type Search } from "../ui";
 const PATH = "/backoffice/restock";
 const SHOWN = 8;
 
-// The reorder levels of one branch, given to others (stock_reorder_copy, 0162): twenty branches are not typed one by one.
+// The reorder levels of one branch, given to others (copyReorder, lib/restock.ts): twenty branches are not typed one by one.
 async function copyLevels(f: FormData) {
   "use server";
   await act("items.edit", PATH, async (c, ctx) => {
@@ -21,7 +21,7 @@ async function copyLevels(f: FormData) {
     const to = f.getAll("to").map(String).filter((s) => UUID.test(s) && s !== from);
     if (!UUID.test(from)) throw new Refused("Pick the branch to copy from.");
     if (to.length === 0) throw new Refused("Tick at least one other branch.");
-    const n = (await c.query(`select stock_reorder_copy($1, $2, $3, $4::uuid[]) as n`, [ctx.tenantId, ctx.employeeId, from, to])).rows[0].n as number;
+    const n = await copyReorder(c, { tenant: ctx.tenantId, employee: ctx.employeeId }, from, to);
     return n === 0 ? "Those branches had the same reorder levels already." : `${n} reorder ${n === 1 ? "level" : "levels"} set.`;
   });
 }

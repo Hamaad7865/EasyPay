@@ -7,6 +7,7 @@ import { branches } from "@/lib/branch";
 import { parseUnits } from "@/lib/orders";
 import { clock, lists } from "@/lib/report";
 import { units } from "@/lib/stock";
+import { cancelTransfer, receiveTransfer } from "@/lib/stock-between";
 import { moved, TRANSFER_STATUS } from "@/lib/transfers";
 import { Submit } from "../../busy";
 import { Card, Empty, Flash, PageHead, type Search } from "../../ui";
@@ -26,7 +27,7 @@ async function receive(f: FormData) {
       if (!UUID.test(line) || qty === null) throw new Error("Type how many arrived, as a number, 0 for none.");
       return { line, qty };
     });
-    const short = (await c.query(`select stock_transfer_receive($1, $2, $3, $4::jsonb) as n`, [ctx.tenantId, ctx.employeeId, id, JSON.stringify(got)])).rows[0].n as number;
+    const short = await receiveTransfer(c, { tenant: ctx.tenantId, employee: ctx.employeeId }, id, got);
     return `${LIST}/${id}?ok=${encodeURIComponent(short > 0 ? `Received. What did not arrive is written off as lost, on ${short} ${short === 1 ? "line" : "lines"}.` : "Received. It is in your stock.")}`;
   });
 }
@@ -35,7 +36,7 @@ async function callBack(f: FormData) {
   "use server";
   const id = uuid(f, "id");
   await moved(`${LIST}/${id}`, async (c, ctx) => {
-    await c.query(`select stock_transfer_cancel($1, $2, $3)`, [ctx.tenantId, ctx.employeeId, id]);
+    await cancelTransfer(c, { tenant: ctx.tenantId, employee: ctx.employeeId }, id);
     return `${LIST}/${id}?ok=${encodeURIComponent("Called back. It is in your stock again.")}`;
   });
 }

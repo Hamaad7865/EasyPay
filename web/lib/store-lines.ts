@@ -1,4 +1,4 @@
-// Many stores typed or pasted at once in /admin (platform.add_stores, 0162): a line each,
+// Many stores typed or pasted at once in /admin (addStores, lib/admin-branches.ts): a line each,
 //
 //   Rose Hill, RH, Royal Road, Rose Hill, 5 123 4567
 //
@@ -25,7 +25,7 @@ export type StoreLine = {
 };
 
 const NAME = 80, ADDRESS = 240, PHONE = 40; // as Company details takes them
-const MOST = 100; // as platform.add_stores does
+const MOST = 100; // as addStores does
 
 // Where the stores just added are: $1 the client, $2 the lines as JSON. Left blank, an address or a phone stays empty
 // and the store prints the business's. Company details changes them the same way.

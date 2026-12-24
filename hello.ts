@@ -3,6 +3,8 @@ import { Pool } from "pg";
 import { attachDatabasePool } from "@neon/functions";
 import { createRemoteJWKSet, jwtVerify } from "jose";
 import { deployed, newest, published, releasesOf, stale, type Till } from "./till-release";
+import { otherStock, push, transfersOf } from "./till-transfers";
+import type { Db } from "./web/lib/stock-between";
 
 // Till API (Neon Functions). Contract enforced:
 // - JWT comes from Neon Auth (Better Auth). No custom claims.
@@ -607,9 +609,9 @@ app.post("/sync/push", async (c) => {
     return c.json({ error: "ops must be an array of 1..200" }, 400);
   }
   try {
-    const out = await asTenant<{ r: unknown }>(auth.tenantId, (q) =>
-      q(`select sync_push($1::uuid, $2::jsonb) as r`, [auth.employeeId, JSON.stringify(body.ops)]).then((r) => r.rows),
-    );
+    const ops = body.ops;
+    // sync_push does what a till sent; stock between branches is done by till-transfers.ts, in the same transaction
+    const out = await asTenant<{ r: unknown }>(auth.tenantId, async (q) => [{ r: await push({ query: q }, auth.tenantId, auth.employeeId, ops) }]);
     await heard(c.req.raw, auth.deviceId, "push");
     return c.json(out[0].r);
   } catch (err) {
@@ -646,12 +648,12 @@ app.get("/sync/pull", async (c) => {
   }
 });
 
-// What a till asks of the other branches (migration 0163), when a screen that shows it opens; none of it is pulled.
+// What a till asks of the other branches (till-transfers.ts), when a screen that shows it opens; none of it is pulled.
 //   /stock/branches?storeId&item   what each other branch holds of a product: how many, never what it cost
 //   /transfers?storeId             what is on its way to this branch or from it, and what is asked, with their lines
 // A till with its key asks for the store it was set up in, a login for a branch it works at. Changing any of it goes
 // through /sync/push (transfer.send, transfer.receive, transfer.cancel, transfer.ask, transfer.ask_close).
-async function forBranch(c: Context, what: string, sql: string, more: string[]): Promise<Response> {
+async function forBranch(c: Context, what: string, read: (db: Db, storeId: string) => Promise<unknown>): Promise<Response> {
   let auth: Authed;
   try {
     auth = await requireTill(c.req.raw);
@@ -663,8 +665,8 @@ async function forBranch(c: Context, what: string, sql: string, more: string[]):
   if (auth.storeId && auth.storeId.toLowerCase() !== storeId.toLowerCase()) return c.json({ error: "a till asks for its own store" }, 400);
   try {
     const out = await asTenant<{ ok: boolean; r: unknown }>(auth.tenantId, async (q) => {
-      const may = (await q(`select exists (select 1 from stores where id = $1::uuid and deleted_at is null) and ($3::boolean or works_at($2::uuid, $1::uuid)) as ok`, [storeId, auth.employeeId, !!auth.storeId])).rows[0] as { ok: boolean };
-      return may.ok ? [{ ok: true, r: (await q(sql, [storeId, ...more])).rows[0].r }] : [{ ok: false, r: null }];
+      const may = (await q(`select exists (select 1 from stores where id = $1::uuid and deleted_at is null) and ($3::boolean or coalesce($1::uuid = any(employee_branches($2::uuid)), true)) as ok`, [storeId, auth.employeeId, !!auth.storeId])).rows[0] as { ok: boolean };
+      return may.ok ? [{ ok: true, r: await read({ query: q }, storeId) }] : [{ ok: false, r: null }];
     });
     // not a 403: to a till that means its key was ended, and it would drop it
     if (!out[0].ok) return c.json({ error: "not a branch you work at" }, 400);
@@ -677,10 +679,10 @@ async function forBranch(c: Context, what: string, sql: string, more: string[]):
 app.get("/stock/branches", (c) => {
   const item = c.req.query("item") ?? "";
   if (!UUID.test(item)) return c.json({ error: "item required" }, 400);
-  return forBranch(c, "the other branches' stock", `select jsonb_build_object('branches', till_other_stock($1::uuid, $2::uuid)) as r`, [item]);
+  return forBranch(c, "the other branches' stock", (db, store) => otherStock(db, store, item));
 });
 
-app.get("/transfers", (c) => forBranch(c, "the transfers", `select till_transfers($1::uuid) as r`, []));
+app.get("/transfers", (c) => forBranch(c, "the transfers", transfersOf));
 
 // A picture of a product or of a variant (migration 0143), fetched once by a
 // till whose pull named it in items.picture_id or item_variants.picture_id:

@@ -5,6 +5,7 @@ import { readTenant } from "@/lib/db";
 import { UUID } from "@/lib/action";
 import { branches, everyBranchOf, pickedOf } from "@/lib/branch";
 import { fillFor } from "@/lib/restock";
+import { sendTransfer } from "@/lib/stock-between";
 import { linesOf, moved, namesOf, sendOptions, transferProblem } from "@/lib/transfers";
 import { Empty, Flash, one, PageHead, type Search } from "../../ui";
 import { TransferForm } from "../form";
@@ -12,7 +13,7 @@ import { TransferForm } from "../form";
 const LIST = "/backoffice/transfers";
 const PATH = `${LIST}/new`;
 
-// Sent: it leaves From now, and To receives it (stock_transfer_send, 0161). Or in one step, when whoever sends it
+// Sent: it leaves From now, and To receives it (sendTransfer, lib/stock-between.ts). Or in one step, when whoever sends it
 // works at both branches and says it is there already (stock_transfer, 0138). Then its note opens.
 async function send(f: FormData) {
   "use server";
@@ -28,10 +29,10 @@ async function send(f: FormData) {
     // a form that does not say (one opened before 0161) means what it always meant
     const there = String(f.get("how") ?? "there") === "there" && !asked && (await branches(c, ctx.tenantId)).some((b) => b.id === to);
     try {
-      const r = there
-        ? await c.query(`select stock_transfer($1, $2, $3, $4, $5::jsonb, $6) as id`, [ctx.tenantId, ctx.employeeId, from, to, JSON.stringify(lines), note])
-        : await c.query(`select stock_transfer_send($1, $2, $3, $4, $5::jsonb, $6, $7) as id`, [ctx.tenantId, ctx.employeeId, from, to, JSON.stringify(lines), note, asked]);
-      return `${LIST}/${r.rows[0].id}`;
+      const id = there
+        ? (await c.query(`select stock_transfer($1, $2, $3, $4, $5::jsonb, $6) as id`, [ctx.tenantId, ctx.employeeId, from, to, JSON.stringify(lines), note])).rows[0].id
+        : (await sendTransfer(c, { tenant: ctx.tenantId, employee: ctx.employeeId }, { from, to, lines, note, request: asked })).id;
+      return `${LIST}/${id}`;
     } catch (e) {
       throw new Error(transferProblem(e, names, fromName));
     }

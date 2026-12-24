@@ -1,4 +1,4 @@
-// bulk-orders.test.cjs — one supplier order for all branches (migration 0163, and its pages in the back office).
+// bulk-orders.test.cjs — one supplier order for all branches (web/lib/bulk-orders.ts, and its pages in the back office).
 // Head office writes one order that says how many each branch gets, or fills it from what they are low on; sent, it is
 // a purchase order at each branch, or one at the branch it is all delivered to, whose stock is then sent on, as much
 // as arrived and once. A login of one branch makes none, and sees only what is delivered to it.
@@ -7,7 +7,7 @@
 const crypto = require('crypto');
 const { Client } = require('pg');
 const devguard = require('./require-dev.cjs');
-const { open, text, rowsOf, element } = require('./page.cjs');
+const { open, code, text, rowsOf, element } = require('./page.cjs');
 
 let failures = 0;
 function check(name, cond, extra) {
@@ -51,15 +51,16 @@ const id = () => crypto.randomUUID();
     await c.query(`select ensure_pos_basics($1)`, [tid]);
 
     // as the back office asks and changes: the tenant's role, and the branches a login is limited to
-    const as = (scope) => async (sql, params) => {
+    const bulk = code(c, { tenantId: tid, employeeId: owner, mode: 'retail' }, 'lib/bulk-orders.ts');
+    const by = (employee) => ({ tenant: tid, employee });
+    const as = (scope) => async (fn) => {
       const list = scope ? '{' + scope.join(',') + '}' : '';
       await c.query('SET LOCAL ROLE app_user');
       await c.query(`select set_config('app.tenant_id', $1, true), set_config('app.write_branches', $2, true)`, [tid, list]);
-      try { return await c.query(sql, params); } finally { await c.query('RESET ROLE').then(() => c.query(`select set_config('app.tenant_id','',true), set_config('app.write_branches','',true)`)).catch(() => {}); }
+      try { return await fn(); } finally { await c.query('RESET ROLE').then(() => c.query(`select set_config('app.tenant_id','',true), set_config('app.write_branches','',true)`)).catch(() => {}); }
     };
     const run = as(null);
-    const save = (o, who = owner, q = run) => attempt(async () => (await q(`select bulk_save($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb) as r`,
-      [tid, who, o.id ?? null, o.supplier ?? supplier, o.deliver ?? 'each', o.to ?? null, null, o.note ?? null, JSON.stringify(o.lines ?? [])])).rows[0].r);
+    const save = (o, who = owner, q = run) => attempt(() => q(() => bulk.saveBulk(c, by(who), { id: o.id, supplier: o.supplier ?? supplier, deliver: o.deliver ?? 'each', deliverTo: o.to, note: o.note, lines: o.lines ?? [] })));
     const at = (...q) => Object.fromEntries(q.map((n, i) => [shops[i + 1], n * 1000]).filter(([, n]) => n !== 0));
     const line = (it, va, cost, where) => ({ item_id: it, variant_id: va, unit_cost: cost, at: where });
     const orders = (b) => all(`select o.id, s.name as store, o.status, o.number, (select json_agg(json_build_array(l.item_id, l.variant_id, l.qty, l.unit_cost::int) order by l.unit_cost) from purchase_order_lines l where l.order_id = o.id) as lines
@@ -88,7 +89,7 @@ const id = () => crypto.randomUUID();
     r = await save({ id: b1, note: 'Mornings only', lines: [line(soap, null, 4000, at(5, 0, 4)), line(shirt, red, 6000, at(1, 2)), line(rope, null, 100, {})] });
     check('B2 saved again it is the same one, as typed now', r.id === b1 && (await one(`select sum(p.qty)::int as n from bulk_order_splits p join bulk_order_lines l on l.id = p.line_id where l.bulk_id = $1`, [b1])).n === 12000, JSON.stringify(r));
     check('B3 it moves nothing and is no branch\'s order yet', (await orders(b1)).length === 0);
-    const send = (b, who = owner) => attempt(async () => ({ n: (await run(`select bulk_send($1,$2,$3) as n`, [tid, who, b])).rows[0].n }));
+    const send = (b, who = owner) => attempt(async () => ({ n: await run(() => bulk.sendBulk(c, by(who), b)) }));
     check('B4 a branch does not send it', (await send(b1, mgr[1])).error === 'company-only');
     r = await send(b1);
     let o = await orders(b1);
@@ -99,7 +100,7 @@ const id = () => crypto.randomUUID();
     check('B9 an order with nothing on it is not sent', (await send((await save({})).id)).error === 'no-lines');
     await arrive(o[0].id, [[soap, null, 5000, 4000], [shirt, red, 1000, 6000]], mgr[1]);
     check('B10 a branch receives its own, into its own stock', (await level(1, soap)) === 5000 && (await level(3, soap)) === 0 && (await orders(b1))[0].status === 'received');
-    const cancel = (b) => attempt(async () => { await run(`select bulk_cancel($1,$2,$3)`, [tid, owner, b]); return {}; });
+    const cancel = (b) => attempt(async () => { await run(() => bulk.cancelBulk(c, by(owner), b)); return {}; });
     check('B11 once something arrived it is not cancelled as a whole', (await cancel(b1)).error === 'already-received' && (await orders(b1))[1].status === 'sent');
     const b2 = (await save({ lines: [line(soap, null, 4000, at(1, 1))] })).id; await send(b2);
     check('B12 before that it is, at every branch', !(await cancel(b2)).error && (await orders(b2)).every((x) => x.status === 'cancelled') && (await cancel(b2)).error === 'not-open');
@@ -115,13 +116,13 @@ const id = () => crypto.randomUUID();
     await point(4, soap, null, 6000, null); //  typed already below: left as it is
     await point(5, rope, null, 9000, null); //  another supplier's
     const b3 = (await save({ lines: [line(soap, null, 3900, at(0, 0, 0, 2))] })).id;
-    const n = (await run(`select bulk_fill_low($1,$2,$3) as n`, [tid, owner, b3])).rows[0].n;
+    const n = await run(() => bulk.fillLow(c, by(owner), b3));
     const got = (await all(`select s.name, p.qty from bulk_order_splits p join bulk_order_lines l on l.id = p.line_id join stores s on s.id = p.store_id where l.bulk_id = $1 order by 1`, [b3])).map((x) => x.name + ' ' + x.qty).join();
     check('C1 it adds what each branch is low on, of this supplier, and leaves what was typed', n === 2 && got === 'Shop01 10000,Shop02 4000,Shop04 2000', `${n} ${got}`);
     check('C2 at the cost that was typed', (await one(`select unit_cost::int as u from bulk_order_lines where bulk_id = $1`, [b3])).u === 3900);
     await send(b3);
     const b4 = (await save({})).id;
-    const again = (await run(`select bulk_fill_low($1,$2,$3) as n`, [tid, owner, b4])).rows[0].n;
+    const again = await run(() => bulk.fillLow(c, by(owner), b4));
     const more = await all(`select s.name, p.qty from bulk_order_splits p join bulk_order_lines l on l.id = p.line_id join stores s on s.id = p.store_id where l.bulk_id = $1`, [b4]);
     check('C3 what is on its way is not ordered twice: only the branch still short of 4 is', again === 1 && more[0].name === 'Shop04' && more[0].qty === 4000, JSON.stringify(more));
 
@@ -129,7 +130,7 @@ const id = () => crypto.randomUUID();
     const b5 = (await save({ deliver: 'one', to: shops[2], lines: [line(rope, null, 100, at(4, 4, 4)), line(shirt, red, 6000, at(2))] })).id;
     r = await send(b5); o = await orders(b5);
     check('D1 one order, at the branch it is delivered to, for all of it', r.n === 1 && o.length === 1 && o[0].store === 'Shop02' && JSON.stringify(o[0].lines) === JSON.stringify([[rope, null, 12000, 100], [shirt, red, 2000, 6000]]), JSON.stringify(o));
-    const split = (lines, seen, who = mgr[2], q = as([shops[2]])) => attempt(async () => ({ n: (await q(`select bulk_split($1,$2,$3,$4::jsonb,$5) as n`, [tid, who, b5, JSON.stringify(lines), seen])).rows[0].n }));
+    const split = (lines, seen, who = mgr[2], q = as([shops[2]])) => attempt(async () => ({ n: await q(() => bulk.splitBulk(c, by(who), b5, lines, seen)) }));
     const to = (k, it, va, q) => ({ store: shops[k], item: it, variant: va, qty: q });
     r = await split([to(1, rope, null, 1000)], 0);
     check('D2 nothing is sent on before it arrives', /^not-enough-stock:/.test(r.error ?? ''), JSON.stringify(r));
@@ -197,6 +198,23 @@ const id = () => crypto.randomUUID();
     check('F9 head office may send it on too', (await split(rest, 2, owner, run)).n === 2 && (await level(2, rope)) === 4000);
     p = await see(boss, HREF + '/' + b5, paper(b5));
     check('F10 and then there is no more to send', !p.error && !p.says.includes('Send to the branches'));
+    // the draft's own form: written, filled and sent, then cancelled, as the page posts it
+    const b7 = (await save({})).id;
+    const posted = async (name, b, fields) => {
+      const f = new FormData();
+      for (const [k, v] of Object.entries({ id: b, ...fields })) f.set(k, v);
+      return (await element(c, boss, HREF + '/' + b, name, paper(b)))(f).then(() => '', (e) => decodeURIComponent(e.message));
+    };
+    const draft = { supplier, deliver: 'each', expected: '2027-01-15', note: ' Before noon ', lines_ok: '1', lines: JSON.stringify([line(soap, null, 4000, at(0, 0, 2))]) };
+    let went = await posted('save', b7, { ...draft, then: '' });
+    const kept = await one(`select expected_on::text as day, note from bulk_orders where id = $1`, [b7]);
+    check('F11 the form saves it, with its day and its note', /ok=Order saved/.test(went) && kept.day === '2027-01-15' && kept.note === 'Before noon', went + JSON.stringify(kept));
+    went = await posted('save', b7, { ...draft, then: 'low' });
+    check('F12 fills it', /ok=Saved/.test(went), went);
+    went = await posted('save', b7, { ...draft, then: 'send' });
+    check('F13 and sends it, the day on each branch\'s own order', /ok=Order sent/.test(went) && (await one(`select expected_on::text as day from purchase_orders where bulk_id = $1`, [b7])).day === '2027-01-15', went);
+    went = await posted('cancel', b7, {});
+    check('F14 and cancels it', /ok=Order cancelled/.test(went) && (await orders(b7)).every((x) => x.status === 'cancelled'), went);
     p = await see(boss, '/backoffice/purchase-orders');
     check('G1 Purchase orders leads to it for head office', !p.error && p.html.includes(HREF), p.error);
     p = await see(hub, '/backoffice/purchase-orders');

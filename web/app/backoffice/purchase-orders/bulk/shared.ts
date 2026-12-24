@@ -6,7 +6,7 @@ import { bulkProblem } from "@/lib/bulk";
 export const PATH = "/backoffice/purchase-orders/bulk";
 export const DAY = /^\d{4}-\d{2}-\d{2}$/;
 
-// Runs what changes one; a refusal of the database's (migration 0163) comes back as the sentence for it.
+// Runs what changes one; a refusal (lib/bulk-orders.ts) comes back as the sentence for it.
 export async function told<T>(run: () => Promise<T>): Promise<T> {
   try {
     return await run();

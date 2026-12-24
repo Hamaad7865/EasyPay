@@ -2,13 +2,14 @@ import { X509Certificate } from "node:crypto";
 import { revalidatePath } from "next/cache";
 import { cookies } from "next/headers";
 import { notFound, redirect } from "next/navigation";
-import { db, everyBranch, withTenant } from "@/lib/db";
+import { addLogin as newLogin, addStores as newStores, setLoginBranches } from "@/lib/admin-branches";
+import { db, everyBranch, withOwner, withTenant } from "@/lib/db";
 import { hashPin, isPin } from "@/lib/pin";
 import { isOffline } from "@/lib/plan";
 import { adminMessage, PREMIUM_MRA, requirePlatformAdmin } from "@/lib/platform";
 import { asMra, mraNotice, type ChecklistLine } from "@/lib/mra";
 import { loginForRestaurant, passwordProblem, removeLogin, setLoginPassword } from "@/lib/platform-auth";
-import { PLACE_STORES, storeLines } from "@/lib/store-lines";
+import { storeLines } from "@/lib/store-lines";
 import { AS_COOKIE, AS_PATH, adminInside } from "@/lib/tenant";
 import type { StoresAnswer } from "./many-stores";
 import type { CodeAnswer, TabletCode } from "./tablets";
@@ -211,16 +212,10 @@ async function addLogin(formData: FormData) {
   const login = await loginForRestaurant({ email, password, name });
   if (!login.ok) back(tenantId, "error", login.message);
   const { userId, created } = login as { userId: string; created: boolean };
-  // one branch, or every branch when none is named; both in one statement, so there is never a login that sees more
-  // than it should
+  // one branch, or every branch when none is named
   const store = String(formData.get("store") ?? "");
   try {
-    await db().query(
-      UUID.test(store)
-        ? `select platform.set_login_branches($1, $2, platform.add_login($1, $2, $3, $4, $5), array[$6::uuid])`
-        : `select platform.add_login($1, $2, $3, $4, $5)`,
-      UUID.test(store) ? [adminId, tenantId, name, role, userId, store] : [adminId, tenantId, name, role, userId],
-    );
+    await withOwner((c) => newLogin(c, adminId, tenantId, { name, role, userId, store: UUID.test(store) ? store : null }));
   } catch (e) {
     if (created) await removeLogin(userId);
     back(tenantId, "error", adminMessage(e));
@@ -328,8 +323,8 @@ async function addStore(formData: FormData) {
 }
 
 // Many stores at once: a line each, its name, code, address and phone, read as the page showed them
-// (lib/store-lines.ts). All of them are added or none (platform.add_stores, 0162), and a refusal leaves the list in its
-// box. Their addresses and phones are written after, as Company details writes them.
+// (lib/store-lines.ts). All of them are added or none, addresses and phones with them, and a refusal leaves the list in
+// its box.
 async function addStores(_was: StoresAnswer, formData: FormData): Promise<StoresAnswer> {
   "use server";
   const { adminId, tenantId } = await tenantOf(formData);
@@ -339,26 +334,12 @@ async function addStores(_was: StoresAnswer, formData: FormData): Promise<Stores
   const wrong = typed.find((s) => s.error);
   if (wrong) return { error: `Line ${wrong.line} (${wrong.name}): ${wrong.error} None of them was added.` };
   try {
-    await db().query(`select platform.add_stores($1, $2, $3::jsonb)`, [
-      adminId, tenantId, JSON.stringify(typed.map(({ name, code }) => ({ name, code }))),
-    ]);
+    await withOwner((c) => newStores(c, adminId, tenantId, typed));
   } catch (e) {
     const bad = /^bad-line:(\d+):(.+)$/.exec(e instanceof Error ? e.message : "");
     return { error: bad ? `Line ${bad[1]} (${typed[Number(bad[1]) - 1]?.name ?? ""}): ${adminMessage(new Error(bad[2]))} None of them was added.` : adminMessage(e) };
   }
   revalidatePath(`/admin/tenants/${tenantId}`);
-  if (typed.some((s) => s.address || s.phone)) {
-    let placed = true;
-    try {
-      await withTenant(everyBranch(tenantId), (c) =>
-        c.query(PLACE_STORES, [tenantId, JSON.stringify(typed.map(({ code, address, phone }) => ({ code, address, phone })))]),
-      );
-    } catch {
-      placed = false;
-    }
-    // the stores are there: sent again, their codes would be refused
-    if (!placed) back(tenantId, "error", "The stores were added, but their addresses and phones were not saved. Type them in the back office, under Company details.");
-  }
   back(tenantId, "notice", `${typed.length} ${typed.length === 1 ? "store" : "stores"} added. Whoever works at every store works at them too.`);
 }
 
@@ -370,7 +351,7 @@ async function setBranches(formData: FormData) {
   if (!UUID.test(employeeId)) notFound();
   const stores = formData.getAll("store").map(String).filter((s) => UUID.test(s));
   try {
-    await db().query(`select platform.set_login_branches($1, $2, $3, $4::uuid[])`, [adminId, tenantId, employeeId, stores]);
+    await withOwner((c) => setLoginBranches(c, adminId, tenantId, employeeId, stores));
   } catch (e) {
     back(tenantId, "error", adminMessage(e));
   }

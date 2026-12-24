@@ -7,6 +7,7 @@ import { UUID, uuid } from "@/lib/action";
 import { branches } from "@/lib/branch";
 import { clock, lists } from "@/lib/report";
 import { units } from "@/lib/stock";
+import { closeRequest } from "@/lib/stock-between";
 import { moved, REQUEST_STATUS } from "@/lib/transfers";
 import { Submit } from "../../../busy";
 import { Card, Empty, Flash, PageHead, type Search } from "../../../ui";
@@ -17,7 +18,7 @@ async function close(f: FormData) {
   "use server";
   const id = uuid(f, "id");
   await moved(`${LIST}/requests/${id}`, async (c, ctx) => {
-    await c.query(`select stock_request_close($1, $2, $3, $4, $5)`, [ctx.tenantId, ctx.employeeId, id, String(f.get("how") ?? ""), String(f.get("why") ?? "").trim().slice(0, 200)]);
+    await closeRequest(c, { tenant: ctx.tenantId, employee: ctx.employeeId }, id, String(f.get("how") ?? ""), String(f.get("why") ?? "").trim().slice(0, 200));
     return `${LIST}/requests/${id}?ok=${encodeURIComponent(f.get("how") === "declined" ? "Declined. The other branch sees why." : "Taken back.")}`;
   });
 }

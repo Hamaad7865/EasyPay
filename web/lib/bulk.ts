@@ -44,7 +44,7 @@ export function splitNow(l: { asked: Map<string, number>; sent: Map<string, numb
   return new Map(stores.map((s, i) => [s, now[i]] as [string, number]).filter(([s]) => s !== hub));
 }
 
-// What the bulk order's functions refuse (migration 0163), as a sentence; the ones a purchase order has too are its own.
+// What lib/bulk-orders.ts refuses, as a sentence; the ones a purchase order has too are its own.
 // Null for anything they did not say.
 export function bulkProblem(code: string): string | null {
   switch (code) {

@@ -6,8 +6,8 @@ import { UUID } from "@/lib/action";
 import { units } from "@/lib/stock";
 
 // What the pages about stock between branches share (docs/superpowers/specs/2026-12-23-many-branches-design.md,
-// sections 3 and 4): the words for where a transfer or a request stands, the lines a form carries, and what the
-// database (migrations 0138 and 0161) refused, as a sentence.
+// sections 3 and 4): the words for where a transfer or a request stands, the lines a form carries, and what was
+// refused (lib/stock-between.ts, and 0138 for a transfer in one step), as a sentence.
 
 export const TRANSFER_STATUS: Record<string, [string, string]> = {
   sent: ["On its way", "badge amber"],
@@ -81,7 +81,7 @@ export async function namesOf(c: PoolClient, tenantId: string, lines: StockLineI
 export async function moved(stay: string, run: (c: PoolClient, ctx: TenantContext) => Promise<string>): Promise<never> {
   let to = stay;
   try {
-    // what it takes is asked by the function that does it (0138, 0161), in the same transaction
+    // what it takes is asked by what does it (lib/stock-between.ts, 0138), in the same transaction
     const ctx = await tenantContext();
     if (isSuspended(ctx)) throw new Error("This account is suspended. Nothing was changed.");
     to = await withTenant(ctx, (c) => run(c, ctx));

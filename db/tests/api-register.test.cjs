@@ -137,6 +137,26 @@ function check(name, cond, extra) {
     const ownPull = await call('GET', `/sync/pull?storeId=${store}&cursor=0&limit=5`, cashier.bearer);
     check('A4 a cashier\'s login still reads its own business and syncs a till it is signed in on', me.status === 200 && !!me.json && me.json.tenantId === tid && ownPull.status === 200, me.status + ' ' + ownPull.status);
 
+    // T1 stock between branches, sent and read by a till through the API (till-transfers.ts),
+    // with the key A3 gave it
+    const keyNow = `Device ${t2.deviceId}:${newKey.json && newKey.json.syncKey}`;
+    const other2 = (await q1(`insert into stores (tenant_id, name, code) values ($1,'Annex','ARS2') returning id`, [tid])).id;
+    const mug = (await q1(`insert into items (tenant_id, name, price, cost, track_stock) values ($1,'Mug',1000,400,true) returning id`, [tid])).id;
+    await c.query(`select stock_move($1,$2,$3,null,5000,'opening',400,null,null,$4,null)`, [tid, store, mug, owner.id]);
+    const sent = { op_id: crypto.randomUUID(), type: 'transfer.send', employee_id: owner.id, payload: { id: crypto.randomUUID(), store_id: store, to_store_id: other2, lines: [{ item_id: mug, variant_id: '', qty: 2000 }] } };
+    const batch = { ops: [{ op_id: crypto.randomUUID(), type: 'nothing.known', employee_id: owner.id, payload: {} }, sent] };
+    const went = await call('POST', '/sync/push', keyNow, batch);
+    check('T1 a till sends stock to another branch in a push', went.status === 200 && Array.isArray(went.json) && went.json.map((r) => r.status).join() === 'rejected,applied', went.status + ' ' + went.said.slice(0, 200));
+    const twice = await call('POST', '/sync/push', keyNow, batch);
+    const held = (await q1(`select qty from stock_levels where store_id = $1 and item_id = $2`, [store, mug])).qty;
+    check('T1 pushed again it is not sent again', twice.status === 200 && twice.json?.[1]?.status === 'applied' && twice.json[1].replayed === true && held === 3000, twice.said.slice(0, 200) + ' ' + held);
+    const list = await call('GET', `/transfers?storeId=${store}`, keyNow);
+    check('T1 it reads its transfers', list.status === 200 && list.json?.transfers?.length === 1 && list.json.transfers[0].id === sent.payload.id && list.json.branches?.length === 2, list.status + ' ' + list.said.slice(0, 200));
+    const there = await call('GET', `/stock/branches?storeId=${store}&item=${mug}`, keyNow);
+    check('T1 and what the other branches hold', there.status === 200 && there.json?.branches?.length === 1 && there.json.branches[0].name === 'Annex', there.status + ' ' + there.said.slice(0, 200));
+    const notIts = await call('GET', `/transfers?storeId=${other2}`, keyNow);
+    check('T1 of its own store only', notIts.status === 400, String(notIts.status));
+
     // A5 a till that EasyPay removed (migration 0104): its tablet still holds
     // what it sold, and is not set up again as it is
     await c.query(`insert into platform.admins (auth_user_id, email) values ($1, $2)`, [admin, `test-admin-${admin}@example.com`]);

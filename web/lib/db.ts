@@ -230,6 +230,35 @@ export async function readTenant<T>(
 // whole. Only for those pages, and never beside another branch's sales.
 export const readShared = <T>(whose: Scoped, fn: (c: PoolClient) => Promise<T>): Promise<T> => readTenant(everyBranch(whose.tenantId), fn);
 
+// A transaction of the owner's: EasyPay's own admin area, where one change is several steps that all happen or none
+// does. Nothing limits what it touches, so it is for /admin alone, and everything in it names the client it is about.
+export async function withOwner<T>(fn: (c: PoolClient) => Promise<T>): Promise<T> {
+  for (let attempt = 0; ; attempt++) {
+    const held = await take();
+    try {
+      await held.client.query("BEGIN");
+    } catch (e) {
+      await held.done(true);
+      if (attempt > 0 || !gone(e)) throw e;
+      continue;
+    }
+    try {
+      const out = await fn(held.client);
+      await held.client.query("COMMIT");
+      await held.done();
+      return out;
+    } catch (e) {
+      try {
+        await held.client.query("ROLLBACK");
+        await held.done();
+      } catch {
+        await held.done(true);
+      }
+      throw e;
+    }
+  }
+}
+
 // What the database says when a limited login reaches past its branches
 // (migration 0160), in the words the person reads; null for anything else.
 export function branchRefusal(e: unknown): string | null {

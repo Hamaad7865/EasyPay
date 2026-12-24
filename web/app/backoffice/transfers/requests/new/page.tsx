@@ -5,6 +5,7 @@ import { readTenant } from "@/lib/db";
 import { UUID } from "@/lib/action";
 import { branches, everyBranchOf, pickedOf } from "@/lib/branch";
 import { fillFor } from "@/lib/restock";
+import { askForStock } from "@/lib/stock-between";
 import { linesOf, moved, sendOptions } from "@/lib/transfers";
 import { Empty, Flash, one, PageHead, type Search } from "../../../ui";
 import { TransferForm } from "../../form";
@@ -17,10 +18,10 @@ async function ask(f: FormData) {
   await moved(PATH, async (c, ctx) => {
     const lines = linesOf(f, "Add what you need first.");
     const id = (k: string) => (UUID.test(String(f.get(k) ?? "")) ? String(f.get(k)) : null);
-    const r = await c.query(`select stock_request($1, $2, $3, $4, $5::jsonb, $6) as id`, [
-      ctx.tenantId, ctx.employeeId, id("to"), id("from"), JSON.stringify(lines), String(f.get("note") ?? "").trim().slice(0, 200) || null,
-    ]);
-    return `${LIST}/requests/${r.rows[0].id}`;
+    const made = await askForStock(c, { tenant: ctx.tenantId, employee: ctx.employeeId }, {
+      for: id("to"), from: id("from"), lines, note: String(f.get("note") ?? "").trim().slice(0, 200) || null,
+    });
+    return `${LIST}/requests/${made.id}`;
   });
 }
 

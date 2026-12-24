@@ -6,6 +6,7 @@ import { readTenant, withTenant } from "@/lib/db";
 import { text, UUID } from "@/lib/action";
 import { everyBranchOf } from "@/lib/branch";
 import { BULK_STATUS, bulkProblem, type BulkStatus } from "@/lib/bulk";
+import { saveBulk } from "@/lib/bulk-orders";
 import { loadSettings, money } from "@/lib/settings";
 import { units } from "@/lib/stock";
 import { Submit } from "../../busy";
@@ -25,12 +26,8 @@ async function start(f: FormData) {
     const at = String(f.get("deliver_to") ?? "");
     if (deliver === "one" && !UUID.test(at)) throw new Error("pick-branch");
     const day = String(f.get("expected") ?? "");
-    const made = await withTenant(ctx, async (c) =>
-      (
-        await c.query(`select bulk_save($1, $2, null, $3, $4, $5, $6, $7, '[]'::jsonb) as r`, [
-          ctx.tenantId, ctx.employeeId, supplier, deliver, deliver === "one" ? at : null, DAY.test(day) ? day : null, text(f, "note", 200) || null,
-        ])
-      ).rows[0].r as { id: string },
+    const made = await withTenant(ctx, (c) =>
+      saveBulk(c, { tenant: ctx.tenantId, employee: ctx.employeeId }, { supplier, deliver, deliverTo: at, expected: DAY.test(day) ? day : null, note: text(f, "note", 200), lines: [] }),
     );
     to = `${PATH}/${made.id}`;
   } catch (e) {
