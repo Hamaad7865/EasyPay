@@ -102,14 +102,43 @@ object ReceiptDay {
 // An order that was paid is being changed: what is added goes on a new order
 // (the first one is paid), which carries on the customer's number, name and
 // table. credit: what was taken off and is still in the drawer, by the
-// payment type it goes back in.
+// payment type it goes back in (by its name, byId its id).
 @Serializable
 data class EditNote(
     val order: String, // how the first order is said: "order 05", "Table 4"
     val no: String? = null, // the customer number to carry on (C-05); null takes a new one
     val customer: String? = null, val name: String? = null, val phone: String? = null, val address: String? = null,
-    val credit: Long = 0, val by: String? = null,
+    val credit: Long = 0, val by: String? = null, val byId: String? = null,
 ) {
+    // What passes between the customer and the till when the new order is paid:
+    // what they hand over, what is given back, and whether that is one
+    // difference (net) or two sums.
+    data class Hand(val take: Long, val back: Long, val net: Boolean)
+
+    // due: what the new order comes to; typeId: how it is paid; whole: in one
+    // payment. The books hold the refund and the sale in full either way.
+    fun hand(due: Long, typeId: String?, whole: Boolean): Hand {
+        val net = credit > 0 && whole && (due == 0L || (byId != null && byId == typeId))
+        return if (net) Hand((due - credit).coerceAtLeast(0), (credit - due).coerceAtLeast(0), true) else Hand(due, credit, false)
+    }
+
+    // A net payment in cash as it is recorded: what was given with what was
+    // still in the drawer, and the change. got: the notes handed over.
+    fun counted(due: Long, got: Long): Pair<Long, Long> = if (due > credit) (got + credit) to (got + credit - due) else due to 0L
+
+    // What the payment screen says, for the payment as it is set there.
+    fun atPay(due: Long, typeId: String?, whole: Boolean): String {
+        if (credit <= 0) return says(due)
+        val h = hand(due, typeId, whole)
+        val from = "${Money.format(credit)} taken off $order"
+        return when {
+            !h.net -> "Take ${Money.format(h.take)}, and give back${by?.let { " by $it" } ?: ""} the $from."
+            h.take > 0 -> "The $from pays part of this. Take ${Money.format(h.take)}."
+            h.back > 0 -> "The $from is more than what is added. Give ${Money.format(h.back)} back."
+            else -> "The $from pays for this exactly. No money changes hands."
+        }
+    }
+
     // What the till says over the new order while it is made and paid. due:
     // what the new order comes to so far. The difference is only the
     // difference when both go the same way: added items paid by card and money

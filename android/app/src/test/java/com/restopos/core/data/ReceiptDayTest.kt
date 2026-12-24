@@ -160,6 +160,63 @@ class ReceiptDayTest {
         }
     }
 
+    // The owner: "Charge says Rs 45 when paid the same way; the books keep
+    // refund and sale".
+    private val edit = EditNote("order 03", credit = 19_500, by = "Cash", byId = "cash")
+
+    @Test fun `paid the way it went back, only the difference is handed over`() {
+        assertEquals(EditNote.Hand(4_500, 0, true), edit.hand(24_000, "cash", true))
+        assertEquals(EditNote.Hand(0, 11_500, true), edit.hand(8_000, "cash", true))
+        assertEquals(EditNote.Hand(0, 0, true), edit.hand(19_500, "cash", true))
+    }
+
+    @Test fun `paid another way, in parts, or with no type kept, it is all taken and all given back`() {
+        val both = EditNote.Hand(24_000, 19_500, false)
+        assertEquals(both, edit.hand(24_000, "card", true))
+        assertEquals(both, edit.hand(24_000, "cash", false))
+        assertEquals(both, edit.hand(24_000, null, true))
+        assertEquals(both, edit.copy(byId = null).hand(24_000, null, true))
+    }
+
+    // a new order that comes to nothing has no payment to be another way
+    @Test fun `with nothing to pay the credit is given back whatever is picked`() {
+        assertEquals(EditNote.Hand(0, 19_500, true), edit.hand(0, "card", true))
+    }
+
+    @Test fun `with nothing taken off there is nothing to settle`() {
+        assertEquals(EditNote.Hand(24_000, 0, false), EditNote("order 03").hand(24_000, "cash", true))
+    }
+
+    // What comes in less what goes out is the same sum whichever way it is
+    // paid, and the server refuses a payment whose change is not what was
+    // given less what it is for.
+    @Test fun `the money and the books always agree`() {
+        for (due in listOf(0L, 8_000L, 19_500L, 24_000L)) for (way in listOf("cash", "card")) for (whole in listOf(true, false)) {
+            val h = edit.hand(due, way, whole)
+            assertEquals("$due $way $whole", due - 19_500, h.take - h.back)
+        }
+        for ((due, got) in listOf(24_000L to 4_500L, 24_000L to 10_000L, 8_000L to 0L, 19_500L to 0L)) {
+            val (given, change) = edit.counted(due, got)
+            assertTrue(given >= due)
+            assertEquals(given - due, change)
+            assertEquals(got - edit.hand(due, "cash", true).take, change)
+        }
+    }
+
+    @Test fun `the payment screen says what its key does`() {
+        assertTrue(edit.atPay(24_000, "cash", true).endsWith("Take Rs 45.00."))
+        assertTrue(edit.atPay(8_000, "cash", true).endsWith("Give Rs 115.00 back."))
+        assertTrue(edit.atPay(19_500, "cash", true).endsWith("No money changes hands."))
+        assertEquals("Take Rs 240.00, and give back by Cash the Rs 195.00 taken off order 03.", edit.atPay(24_000, "card", true))
+        assertTrue(EditNote("order 03").atPay(24_000, "cash", true).contains("pays only for what is added"))
+    }
+
+    // written on the tablet by a till from before the type was kept
+    @Test fun `an older note is still read`() {
+        val old = kotlinx.serialization.json.Json.decodeFromString<EditNote>("""{"order":"order 03","credit":19500,"by":"Cash"}""")
+        assertNull(old.byId)
+    }
+
     // ---- what is left to make and hand over ----
 
     @Test fun `the board shows what is left of a line, and not one that is all given back`() {

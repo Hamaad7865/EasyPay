@@ -182,8 +182,8 @@ class OrderOps @Inject constructor(
     // perGuest: the bill was split evenly between guests, and each of them
     // gets a copy of the receipt that says their share and the tax in it. It
     // is still one receipt, with one number.
-    fun afterPay(r: ReceiptEntity, perGuest: Boolean = false) {
-        printing.scope.launch { runCatching { paid(r, perGuest) } }
+    fun afterPay(r: ReceiptEntity, perGuest: Boolean = false, openDrawer: Boolean = false) {
+        printing.scope.launch { runCatching { paid(r, perGuest, openDrawer) } }
     }
 
     // An exchange is paid: the slip of what came back, then the receipt of what
@@ -218,9 +218,9 @@ class OrderOps @Inject constructor(
     }
 
     // the receipt is printed (a copy for each guest of a bill split equally), and the drawer opens if it should
-    private suspend fun paid(r: ReceiptEntity, perGuest: Boolean) {
+    private suspend fun paid(r: ReceiptEntity, perGuest: Boolean, openDrawer: Boolean = false) {
         val types = db.ops().allPaymentTypes().associateBy { it.id }
-        val drawer = db.receipts().payments(r.id).any { types[it.payment_type_id]?.opens_drawer == true }
+        val drawer = openDrawer || db.receipts().payments(r.id).any { types[it.payment_type_id]?.opens_drawer == true }
         waitForMra(r.id)
         val doc = docs.decode(r.doc ?: db.ops().receipt(r.id)?.doc)?.copy(fiscal = fiscalOf(r.id))
         if (doc != null && printing.receiptPrinter() != null) {

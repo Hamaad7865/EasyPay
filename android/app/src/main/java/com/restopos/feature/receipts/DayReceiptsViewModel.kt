@@ -295,14 +295,14 @@ class DayReceiptsViewModel @Inject constructor(
     // paid and only the difference changes hands (EditNote).
     fun takeOff(o: DayOpen, picks: Map<String, Int>, type: String, tellKitchen: Boolean, add: Boolean, then: () -> Unit) =
         run<ReceiptEntity>(done = { back ->
-            if (add) goOn(o, back.total, names.value[type]?.name, then)
+            if (add) goOn(o, back.total, type, then)
             else Toaster.say("Taken off ${title(o.row).replaceFirstChar(Char::lowercase)} · give back ${com.restopos.core.common.Money.format(back.total)}" + (names.value[type]?.name?.let { n -> " by $n" } ?: ""))
         }) { by -> orders.takeBack(o.row.id, "Order changed", type, by, picks, tellKitchen, openDrawer = !add) }
 
     fun add(o: DayOpen, then: () -> Unit) { viewModelScope.launch { goOn(o, 0, null, then) } }
 
-    private suspend fun goOn(o: DayOpen, credit: Long, by: String?, then: () -> Unit) {
-        tickets.addTo(o.row.ticketId, today = ui.value.back == 0, credit = credit, by = by).fold(
+    private suspend fun goOn(o: DayOpen, credit: Long, type: String?, then: () -> Unit) {
+        tickets.addTo(o.row.ticketId, today = ui.value.back == 0, credit = credit, by = type?.let { names.value[it]?.name }, byId = type).fold(
             { then() },
             { Toaster.say((if (credit > 0) "${com.restopos.core.common.Money.format(credit)} was taken off and is to be given back. " else "") + (it.message ?: "That did not work")) },
         )

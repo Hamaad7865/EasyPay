@@ -62,6 +62,7 @@ import com.restopos.core.common.tableLabel
 import com.restopos.core.data.Calc
 import com.restopos.core.data.CreditNotes
 import com.restopos.core.data.DiscountPick
+import com.restopos.core.data.EditNote
 import com.restopos.core.data.Exchanges
 import com.restopos.core.data.ReturnRules
 import com.restopos.core.data.LineInfo
@@ -176,13 +177,24 @@ data class PayUi(
     // loyalty points (0128): the key, and whether its sheet is open; null: not offered
     val points: PointsOffer? = null,
     val pointsAsk: Boolean = false,
+    // this order changes one already paid (EditNote): what was taken off is
+    // still in the drawer, and settles with this payment
+    val edit: EditNote? = null,
     val busy: Boolean = false,
     val done: PayDone? = null,
 ) {
+    // one payment for the whole bill: only then can what was taken off come off it
+    val whole: Boolean get() = split == "full" && check == null && pending == 0L && exchangeOf == null
+    val hand: EditNote.Hand? get() = edit?.takeIf { it.credit > 0 }?.hand(amount, method?.id, whole)
+    val net: Boolean get() = hand?.net == true
+    // What the customer hands over for this payment, and what goes back to them.
+    // amount stays what the payment is recorded for.
+    val due: Long get() = hand?.takeIf { it.net }?.take ?: amount
+    val giveBack: Long get() = hand?.takeIf { it.net }?.back ?: 0
     val cash: Boolean get() = method?.kind == "cash"
     val tendered: Long get() = (tend.toLongOrNull() ?: 0) * 100
-    val short: Boolean get() = cash && tend.isNotEmpty() && tendered < amount
-    val change: Long get() = if (cash && tendered > amount) tendered - amount else 0
+    val short: Boolean get() = cash && tend.isNotEmpty() && tendered < due
+    val change: Long get() = if (cash && tendered > due) tendered - due else 0
 }
 
 // Payment. A bill is paid four ways. In full: one payment for everything
@@ -408,7 +420,9 @@ class PayViewModel @Inject constructor(
         val settings = PosSettings.parse(db.ops().settings())
         val title = (if (table != null) "${tableLabel(table.name)} · ${t.covers ?: 1} ${L.covers}"
         else listOfNotNull(if (kind == "counter") (if (settings.retail) "Sale" else L.quick) else type?.name, t.order_no, t.name).joinToString(" ")) + (cur.check?.let { " · Check $it" } ?: "")
+        val edit = tickets.edit.first()
         show(cur.copy(
+            edit = edit,
             loaded = true, gone = unpaid.isEmpty(), title = title, kind = kind,
             split = if (ex != null) "full" else split ?: cur.split, n = if (cur.loaded) cur.n else maxOf(2, t.covers ?: 2),
             exchangeOf = ex?.number, credit = ex?.credit ?: 0, policy = settings.returns,
@@ -420,7 +434,9 @@ class PayViewModel @Inject constructor(
             points = pointsOffer(t, settings, cur.check, ex != null),
             // one check of a split check: its lines, and only they
             lines = all.filter { cur.check == null || (it.line.check_no == cur.check && !it.line.paid) }.map { PayLine(it, cur.check != null) },
-            methods = methods, method = cur.method?.let { m -> methods.firstOrNull { it.id == m.id } } ?: methods.firstOrNull(),
+            methods = methods, method = cur.method?.let { m -> methods.firstOrNull { it.id == m.id } }
+                // the way the money of an edit went back, so that the difference is what opens
+                ?: edit?.byId?.let { id -> methods.firstOrNull { it.id == id } } ?: methods.firstOrNull(),
             tend = "", reference = "", busy = false,
         ))
         if (cur.check == null && ex == null) depositShare(unpaid.map { it.line })
@@ -543,9 +559,10 @@ class PayViewModel @Inject constructor(
         if (amount <= 0 && shares.isEmpty()) { record(s, covered.map { it.info.line.id }, emptyList()); return }
         val m = s.method ?: run { Toaster.say("Pick how it is paid"); return }
         val input = if (m.kind == "cash") {
-            val got = if (s.tend.isEmpty()) amount else s.tendered
-            if (got < amount) { Toaster.say("Tendered amount is below ${Money.format(amount)}"); return }
-            PayInput(m.id, amount, got, got - amount, null)
+            val got = if (s.tend.isEmpty()) s.due else s.tendered
+            if (got < s.due) { Toaster.say("Tendered amount is below ${Money.format(s.due)}"); return }
+            val (given, change) = s.edit?.takeIf { s.net }?.counted(amount, got) ?: (got to got - amount)
+            PayInput(m.id, amount, given, change, null)
         } else {
             PayInput(m.id, amount, amount, 0, s.reference.ifBlank { null })
         }
@@ -581,7 +598,8 @@ class PayViewModel @Inject constructor(
             if (s.gone) { reset(); Toaster.say("There is nothing to pay on this sale"); return@launch }
             val cash = s.methods.firstOrNull { it.kind == "cash" }
             // a collection's deposit pays first, on the screen (0113)
-            if (s.exchangeOf != null || cash == null || shares.isNotEmpty()) { reset(); onScreen(); return@launch }
+            // an edited order: what was taken off settles with it, on the screen
+            if (s.exchangeOf != null || cash == null || shares.isNotEmpty() || (s.edit?.credit ?: 0) > 0) { reset(); onScreen(); return@launch }
             val covered = s.lines.filter { !it.info.line.paid }.map { it.info.line.id }
             // a bill that comes to nothing is closed with no payment, as Charge closes it
             val with = if (s.amount > 0) listOf(Share(cash.name, PayInput(cash.id, s.amount, s.amount, 0, null))) else emptyList()
@@ -644,24 +662,36 @@ class PayViewModel @Inject constructor(
                 shares = emptyList()
                 points = 0
                 keep(ticketId, 0)
-                orderOps.afterPay(receipt, perGuest = s.split == "equal" && with.size >= 2)
+                // what was taken off an order that is being changed: settled now, one way or the other
+                val edit = s.edit?.takeIf { it.credit > 0 }
+                val hand = edit?.hand(receipt.total, with.singleOrNull()?.input?.paymentTypeId, s.whole)
+                val back = hand?.back ?: 0
+                ticketId?.let { session.dropEdit(it) }
+                val opens = back > 0 && db.ops().allPaymentTypes().any { it.id == edit?.byId && it.opens_drawer }
+                orderOps.afterPay(receipt, perGuest = s.split == "equal" && with.size >= 2, openDrawer = opens)
                 if (tickets.activeTicket() == null) {
                     session.setPendingDiscount(null)
                     // a takeaway paid when it is handed over has been collected
                     if (t?.stage == "ready") tickets.setStage(t.id, "done")
                     val customer = t?.customer_id?.let { db.customers().customer(it) }
                     val onAcc = with.filter { it.input.paymentTypeId == s.account?.typeId }.sumOf { it.input.amount }
-                    display.paid(earlierTotal + receipt.total, change)
+                    display.paid(earlierTotal + receipt.total, change + if (hand?.net == true) back else 0)
                     _ui.value = _ui.value.copy(busy = false, done = PayDone(
                         receipt.id, earlierTotal + receipt.total, change,
-                        with.filter { it.input.amount > 0 }.let { real -> if (real.size > 1) "${real.size} payments" else real.firstOrNull()?.type ?: "No charge" },
+                        with.filter { it.input.amount > 0 }.let { real ->
+                            if (real.size > 1) "${real.size} payments"
+                            else if (edit != null && hand?.net == true && real.isNotEmpty()) if (hand.take > 0) "${Money.format(edit.credit)} from ${edit.order}, ${Money.format(hand.take)} ${real.first().type}" else "paid from ${edit.order}"
+                            else real.firstOrNull()?.type ?: "No charge"
+                        },
                         s.kind, t?.table_id?.let { db.tables().table(it)?.name }, t?.phone ?: customer?.phone, customer?.email,
+                        back = back, backBy = edit?.by?.takeIf { back > 0 },
                         onAccount = onAcc, owes = if (onAcc > 0 && customer != null) db.accounts().balance(customer.id) else 0,
                         earned = receipt.points_earned, pointsBalance = customer?.takeIf { s.points != null || receipt.points_earned > 0 }?.points,
                     ))
                 } else {
                     // an amount discount is given once, not on every guest's receipt
                     if (discount?.type == "amount") session.setPendingDiscount(null)
+                    if (back > 0) Toaster.say("Give back ${Money.format(back)}" + (edit?.by?.let { " by $it" } ?: "") + ", taken off ${edit?.order}")
                     if (s.check != null) { _ui.value = _ui.value.copy(busy = false, checkPaid = true); return@fold }
                     load()
                     Toaster.say("${Money.format(receipt.total)} paid · ${Money.format(_ui.value.remaining)} remaining" + if (change > 0) " · change ${Money.format(change)}" else "")
@@ -721,7 +751,9 @@ fun PayScreen(vm: PayViewModel, onBack: () -> Unit, onSplit: () -> Unit, onFinis
     BackHandler(enabled = ui.done == null) { back() }
 
     Box(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize()) {
+        ui.edit?.let { com.restopos.feature.main.EditStrip(it.atPay(ui.amount, ui.method?.id, ui.whole)) }
+        Row(Modifier.weight(1f).fillMaxWidth()) {
             Column(Modifier.width(390.dp).fillMaxHeight().background(V.Panel).drawBehind { drawRect(V.Stroke, Offset(size.width - 1.dp.toPx(), 0f), Size(1.dp.toPx(), size.height)) }) {
                 Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -789,12 +821,14 @@ fun PayScreen(vm: PayViewModel, onBack: () -> Unit, onSplit: () -> Unit, onFinis
                     Row { T(L.total, 15.sp, 600, V.Dim); Gap(); T(Money.format(ui.total), 15.sp, 800, V.Dim) }
                     ui.paid.forEach { p -> Row { T("Paid · ${p.label}", 14.sp, 700, V.GreenText); Gap(); T("− ${Money.format(p.amount)}", 14.sp, 700, V.GreenText) } }
                     ui.exchangeOf?.let { Row { T("Returned · $it", 14.sp, 700, V.GreenText); Gap(); T("− ${Money.format(ui.credit)}", 14.sp, 700, V.GreenText) } }
+                    ui.edit?.takeIf { ui.net }?.let { e -> Row { T("Taken off · ${e.order}", 14.sp, 700, V.GreenText); Gap(); T("− ${Money.format(e.credit)}", 14.sp, 700, V.GreenText) } }
                     Row(Modifier.padding(top = 2.dp), verticalAlignment = Alignment.Bottom) {
-                        T(when { ui.exchangeOf == null -> "Remaining"; ui.back > 0 -> "To give back"; ui.noteOut > 0 -> "On a credit note"; ui.shortBy > 0 -> "Short of the return"; else -> "To pay" }, 16.sp, 700)
+                        T(when { ui.giveBack > 0 -> "To give back"; ui.net -> "To pay"; ui.exchangeOf == null -> "Remaining"; ui.back > 0 -> "To give back"; ui.noteOut > 0 -> "On a credit note"; ui.shortBy > 0 -> "Short of the return"; else -> "To pay" }, 16.sp, 700)
                         Gap()
-                        T(Money.format(when { ui.exchangeOf == null -> ui.remaining; ui.back > 0 -> ui.back; ui.noteOut > 0 -> ui.noteOut; ui.shortBy > 0 -> ui.shortBy - ui.remaining; else -> ui.amount }), 26.sp, 800, spacing = (-0.5).sp)
+                        T(Money.format(when { ui.giveBack > 0 -> ui.giveBack; ui.net -> ui.due; ui.exchangeOf == null -> ui.remaining; ui.back > 0 -> ui.back; ui.noteOut > 0 -> ui.noteOut; ui.shortBy > 0 -> ui.shortBy - ui.remaining; else -> ui.amount }), 26.sp, 800, spacing = (-0.5).sp)
                     }
-                    Row { T(L.t("of which tax", "dont taxes", "ladan tax"), 13.sp, 600, V.Text3); Gap(); T(Money.format(ui.tax), 13.sp, 600, V.Text3) }
+                    // the tax is the whole new order's, not the difference's
+                    Row { T(if (ui.net) "Tax in the total" else L.t("of which tax", "dont taxes", "ladan tax"), 13.sp, 600, V.Text3); Gap(); T(Money.format(ui.tax), 13.sp, 600, V.Text3) }
                 }
             }
             // How tall this side is decides how it is drawn (PayFit): on a tablet
@@ -803,8 +837,8 @@ fun PayScreen(vm: PayViewModel, onBack: () -> Unit, onSplit: () -> Unit, onFinis
             BoxWithConstraints(Modifier.weight(1f).fillMaxHeight()) {
             val short = PayFit.short(maxHeight.value)
             Column(Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = if (short) 12.dp else 20.dp), verticalArrangement = Arrangement.spacedBy(if (short) 10.dp else 18.dp)) {
-                val what = when { ui.back > 0 -> "AMOUNT TO GIVE BACK"; ui.noteOut > 0 -> "ON A CREDIT NOTE"; ui.shortBy > 0 -> "THE SALE MUST REACH"; else -> "AMOUNT TO CHARGE" }
-                val figure = Money.format(when { ui.back > 0 -> ui.back; ui.noteOut > 0 -> ui.noteOut; ui.shortBy > 0 -> ui.shortBy; else -> ui.amount })
+                val what = when { ui.back > 0 || ui.giveBack > 0 -> "AMOUNT TO GIVE BACK"; ui.noteOut > 0 -> "ON A CREDIT NOTE"; ui.shortBy > 0 -> "THE SALE MUST REACH"; else -> "AMOUNT TO CHARGE" }
+                val figure = Money.format(when { ui.back > 0 -> ui.back; ui.giveBack > 0 -> ui.giveBack; ui.noteOut > 0 -> ui.noteOut; ui.shortBy > 0 -> ui.shortBy; else -> ui.due })
                 if (short) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         T(what, 13.sp, 700, V.Text2, spacing = 1.sp)
@@ -887,8 +921,8 @@ fun PayScreen(vm: PayViewModel, onBack: () -> Unit, onSplit: () -> Unit, onFinis
                         }
                     }
                 }
-                // an exchange with nothing for the customer to pay has nothing to count in
-                val settled = ui.exchangeOf != null && ui.amount == 0L
+                // an exchange, or an edited order, with nothing for the customer to pay has nothing to count in
+                val settled = (ui.exchangeOf != null && ui.amount == 0L) || (ui.net && ui.due == 0L)
                 if (ui.cash && !settled) {
                     BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
                     val tight = PayFit.tight(maxHeight.value)
@@ -913,7 +947,7 @@ fun PayScreen(vm: PayViewModel, onBack: () -> Unit, onSplit: () -> Unit, onFinis
                                 T("Tendered", 13.sp, 700, V.Text2)
                                 T(if (ui.tend.isEmpty()) Money.format(0) else Money.format(ui.tendered), if (tight) 24.sp else 30.sp, 800)
                             }
-                            val a = ui.amount
+                            val a = ui.due
                             val quick = listOf(a, (a + 9_999) / 10_000 * 10_000, (a + 49_999) / 50_000 * 50_000, (a + 99_999) / 100_000 * 100_000, (a + 199_999) / 200_000 * 200_000)
                                 .filter { it > 0 }.distinct().take(4)
                             // with room to spare they are as tall as they need to be, and Change sits under them as before
@@ -934,7 +968,7 @@ fun PayScreen(vm: PayViewModel, onBack: () -> Unit, onSplit: () -> Unit, onFinis
                             Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(V.GreenWash).padding(horizontal = 16.dp, vertical = if (tight) 10.dp else 14.dp), verticalAlignment = Alignment.Bottom) {
                                 T("Change", 15.sp, 700, V.Dim)
                                 Gap()
-                                T(if (ui.short) "Short ${Money.format(ui.amount - ui.tendered)}" else Money.format(ui.change), if (tight) 24.sp else 28.sp, 800, if (ui.short) V.RedText else V.GreenText)
+                                T(if (ui.short) "Short ${Money.format(ui.due - ui.tendered)}" else Money.format(ui.change), if (tight) 24.sp else 28.sp, 800, if (ui.short) V.RedText else V.GreenText)
                             }
                         }
                     }
@@ -947,13 +981,16 @@ fun PayScreen(vm: PayViewModel, onBack: () -> Unit, onSplit: () -> Unit, onFinis
                             }.verticalScroll(rememberScrollState()).padding(32.dp),
                         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
                     ) {
-                        VIcon(if (ui.method?.kind == "card") VI.Cash else VI.Qr, 44.dp, V.Cyan, 1.6f)
+                        VIcon(if (ui.method?.kind == "card" || ui.net && settled) VI.Cash else VI.Qr, 44.dp, V.Cyan, 1.6f)
+                        val off = ui.edit?.takeIf { ui.net }?.let { "The ${Money.format(it.credit)} taken off ${it.order}" }
                         val say = when {
+                            off != null && ui.giveBack > 0 -> "$off is more than what is added. Give ${Money.format(ui.giveBack)} back${ui.edit?.by?.let { " by $it" } ?: ""}, then press Give back to record it."
+                            off != null && settled -> "$off pays for what is added exactly. Nothing changes hands: press Record."
                             settled && ui.shortBy > 0 -> "The goods that come back are worth ${Money.format(ui.shortBy)} and this shop does not refund. Go back and add to the sale until it comes to at least that."
                             settled && ui.noteOut > 0 -> "The goods that come back are worth ${Money.format(ui.noteOut)} more than this sale. That stays with the customer on a credit note, printed after the receipt: press Credit note to record the exchange."
                             settled && ui.back > 0 -> "The goods that come back are worth ${Money.format(ui.back)} more than this sale. Give that back by ${ui.method?.name ?: "the payment type you pick"}, then press Give back to record the exchange."
                             settled -> "The goods that come back cover this sale exactly. Nothing changes hands: press Exchange to record it."
-                            else -> ui.method?.let { how(it, ui.amount) }
+                            else -> ui.method?.let { how(it, ui.due) }
                         }
                         say?.let { T(it, 17.sp, 700, V.Soft, Modifier.width(440.dp), lines = 4, align = TextAlign.Center, height = 25.sp) }
                         if (!settled) Field(ui.reference, vm::reference, "Reference or last 4 digits (optional)", Modifier.width(360.dp))
@@ -962,12 +999,14 @@ fun PayScreen(vm: PayViewModel, onBack: () -> Unit, onSplit: () -> Unit, onFinis
                 val ok = !ui.busy && !ui.short && ui.shortBy == 0L && (ui.amount > 0 || (ui.split != "items" && ui.remaining == 0L && ui.lines.any { !it.info.line.paid }) || (settled && ui.remaining > 0))
                 VBtn(
                     when {
+                        ui.giveBack > 0 -> "Give back ${Money.format(ui.giveBack)}"
+                        ui.net && settled -> "Record · nothing to pay"
                         settled && ui.shortBy > 0 -> "Pick something worth at least ${Money.format(ui.shortBy)}"
                         settled && ui.noteOut > 0 -> "Credit note for ${Money.format(ui.noteOut)}"
                         settled && ui.back > 0 -> "Give back ${Money.format(ui.back)}"
                         settled && ui.remaining > 0 -> "Exchange · nothing to pay"
                         ui.amount == 0L && ui.pending > 0 && ui.remaining == 0L -> "Record · paid by credit note"
-                        ui.amount > 0 -> "${L.charge} ${Money.format(ui.amount)}"
+                        ui.amount > 0 -> "${L.charge} ${Money.format(ui.due)}"
                         ui.lines.any { !it.info.line.paid } -> "Close · nothing to pay"
                         else -> "Nothing left to pay"
                     },
@@ -975,6 +1014,7 @@ fun PayScreen(vm: PayViewModel, onBack: () -> Unit, onSplit: () -> Unit, onFinis
                 ) { vm.charge() }
             }
             }
+        }
         }
         ui.done?.let { d -> Done(d, vm) { onFinish(d.kind) } }
     }
@@ -1111,10 +1151,15 @@ private fun Done(d: PayDone, vm: PayViewModel, onFinish: () -> Unit) {
             d.pointsBalance?.let { b ->
                 T((if (d.earned > 0) "Points earned ${Money.format(d.earned)} · " else "") + "balance ${Money.format(b)}", 15.sp, 700, V.GreenText)
             }
-            if (d.change > 0 || d.back > 0 || d.note > 0) {
+            // change, and what an edited order still owes back another way, can both be due
+            listOfNotNull(
+                ("Give change" to d.change).takeIf { d.change > 0 && d.note == 0L },
+                ("Give back" + (d.backBy?.let { " by $it" } ?: "") to d.back).takeIf { d.back > 0 && d.note == 0L },
+                ("On a credit note, printed with the receipt" to d.note).takeIf { d.note > 0 },
+            ).forEach { (what, sum) ->
                 Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(V.GreenWash).padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    T(when { d.note > 0 -> "On a credit note, printed with the receipt"; d.back > 0 -> "Give back" + (d.backBy?.let { " by $it" } ?: ""); else -> "Give change" }, 14.sp, 700, V.Dim)
-                    T(Money.format(when { d.note > 0 -> d.note; d.back > 0 -> d.back; else -> d.change }), 44.sp, 800, V.GreenText, spacing = (-1.5).sp)
+                    T(what, 14.sp, 700, V.Dim)
+                    T(Money.format(sum), 44.sp, 800, V.GreenText, spacing = (-1.5).sp)
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

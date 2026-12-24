@@ -524,6 +524,10 @@ class SessionStore(private val context: Context) {
     suspend fun setEdit(ticketId: String, json: String) {
         store.edit { it[EDITS] = Json.encodeToString(EDITS_MAP, ((editsOf(it[EDITS]) - ticketId).entries.toList().takeLast(19).associate { e -> e.key to e.value }) + (ticketId to json)) }
     }
+    // the new order is paid, or part of it: what was taken off is settled with that payment, and never again
+    suspend fun dropEdit(ticketId: String) {
+        store.edit { val left = editsOf(it[EDITS]) - ticketId; if (left.isEmpty()) it.remove(EDITS) else it[EDITS] = Json.encodeToString(EDITS_MAP, left) }
+    }
     private val EDITS_MAP = kotlinx.serialization.builtins.MapSerializer(kotlinx.serialization.serializer<String>(), kotlinx.serialization.serializer<String>())
     private fun editsOf(text: String?): Map<String, String> = text?.let { t -> runCatching { Json.decodeFromString(EDITS_MAP, t) }.getOrNull() } ?: emptyMap()
     // the note of the order on the register, or of the one about to be started

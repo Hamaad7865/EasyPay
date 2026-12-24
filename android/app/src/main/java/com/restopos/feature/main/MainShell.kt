@@ -756,7 +756,8 @@ fun MainShell(
             mraSay?.let { say -> MraStrip(say) { shell.go(Screen.Settings) } }
             if (settingUp) SettingUpStrip { shell.go(Screen.Settings) }
             blocked?.let { b -> DayStrip(b, onOpenDay = onOpenPeriod, onClockIn = { shell.clockIn { open -> if (open) onOpenPeriod() } }) }
-            editing?.takeIf { inOrder }?.let { e -> EditStrip(e.says((orderUi.totals.total - orderUi.paid).coerceAtLeast(0))) }
+            // the payment screen has its own: it goes by how the order is being paid
+            editing?.takeIf { inOrder && screen != Screen.Pay }?.let { e -> EditStrip(e.says((orderUi.totals.total - orderUi.paid).coerceAtLeast(0))) }
             // Where the till goes once a sale is paid in full: from the payment
             // screen's last card, or straight from Fast on the sell or order screen.
             val paid: (String) -> Unit = { kind ->
@@ -1036,7 +1037,7 @@ private fun DayStrip(b: com.restopos.core.data.Blocked, onOpenDay: () -> Unit, o
 // An order that changes one already paid (EditNote): the one sum that changes
 // hands, over the order while it is made and paid.
 @Composable
-private fun EditStrip(text: String) {
+internal fun EditStrip(text: String) {
     Row(Modifier.fillMaxWidth().background(V.BlueWash).padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         VIcon(VI.Swap, 17.dp, V.BlueSoft)
         T(text, 14.sp, 700, V.BlueSoft, Modifier.weight(1f), lines = 2)

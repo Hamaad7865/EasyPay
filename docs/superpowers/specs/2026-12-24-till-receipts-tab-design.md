@@ -64,6 +64,13 @@ or charges only the difference."
   books hold a refund and a sale; the customer sees one difference. It is one
   difference only when both go the same way: the strip says that added items
   paid another way are taken in full and the rest given back.
+- The payment screen goes by that difference (the owner: "Charge says Rs 45
+  when paid the same way; the books keep refund and sale"): the amount, the
+  change and the key say what is handed over, or what is given back. It opens
+  on the type the refund went back in. Another type, or a bill paid in parts,
+  charges the new order in full, and the last card says what to give back.
+  Fast opens the payment screen on such an order. In cash, what was still in
+  the drawer is recorded as part of what was given, so the change adds up.
 - The takeaway board and the till's Kitchen screen show what is left of a line.
 - Guests are counted on the first order only.
 

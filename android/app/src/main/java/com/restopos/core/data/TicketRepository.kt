@@ -324,14 +324,14 @@ class TicketRepository @Inject constructor(
     // and at the same table when nobody else sits there. An order that still
     // has a bill to pay is simply opened: what is added goes on it.
     // credit: what was taken off and is still in the drawer, and by which type.
-    suspend fun addTo(ticketId: String, today: Boolean, credit: Long = 0, by: String? = null): Result<Unit> = runCatching {
+    suspend fun addTo(ticketId: String, today: Boolean, credit: Long = 0, by: String? = null, byId: String? = null): Result<Unit> = runCatching {
         sell.check("ticket.create")
         val was = db.tickets().ticket(ticketId) ?: error("That order is no longer on this tablet. Start a new order for what is added.")
         val table = was.table_id?.let { db.tables().table(it) }
         val label = table?.let { com.restopos.core.common.tableLabel(it.name) }
         val note = EditNote(
             order = label ?: CustomerNumber.digits(was.order_no)?.let { "order $it" } ?: was.name ?: "the first order",
-            no = was.order_no.takeIf { today }, customer = was.customer_id, name = was.name, phone = was.phone, address = was.address, credit = credit, by = by,
+            no = was.order_no.takeIf { today }, customer = was.customer_id, name = was.name, phone = was.phone, address = was.address, credit = credit, by = by, byId = byId,
         )
         session.setPendingDiscount(null)
         if (was.status == "open") {
