@@ -7,6 +7,7 @@ import { cap, day, dayTime, Notes, supportId } from "../../bits";
 import { ConfirmSubmit } from "../../confirm";
 import { Password } from "../../password";
 import { type Login, LoginsTable } from "./logins";
+import { ManyStores, type StoresAction } from "./many-stores";
 import { type CodeAction, type TabletCode, Tablets } from "./tablets";
 import { type MraConnection, MraPanel } from "./mra";
 import { RenameTill } from "./till-name";
@@ -56,7 +57,7 @@ export type TenantActions = {
   setBusinessType: Action;
   setStatus: Action;
   addStore: Action;
-  addStores: Action;
+  addStores: StoresAction;
   setBranches: Action;
   setTillActive: Action;
   addLogin: Action;
@@ -237,20 +238,7 @@ export function TenantView({
                 <Submit>Add store</Submit>
               </form>
             )}
-            {!offline && (
-              <details style={{ padding: "0 20px 14px" }}>
-                <summary style={{ cursor: "pointer" }}>Add many stores at once</summary>
-                <form action={actions.addStores} style={{ marginTop: 10 }}>
-                  {which}
-                  <label className="field">
-                    A store on each line: its name, a comma, its code
-                    <textarea name="stores" rows={6} required placeholder={"Rose Hill, RH\nCurepipe, CPE\nQuatre Bornes"} />
-                    <span className="help">Leave a code out and it is given the next free one: S2, S3. All of them are added, or none.</span>
-                  </label>
-                  <Submit>Add these stores</Submit>
-                </form>
-              </details>
-            )}
+            {!offline && <ManyStores key={stores.length} tenant={tenant.id} taken={stores.map((s) => s.code)} addStores={actions.addStores} />}
             <div className="adm-scroll">
               <table className="adm-nowrap">
                 <thead>
