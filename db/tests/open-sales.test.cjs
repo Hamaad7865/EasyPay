@@ -92,6 +92,15 @@ const PAGE = '/backoffice/reports/orders';
     check('P1 it lists what is not paid, whatever the days picked', /Not paid yet/.test(p1.says) && /Shirt ironing/.test(p1.says) && /150\.00/.test(p1.says), p1.says.slice(0, 400));
     check('P1 in a shop\'s words', !/\border(s)?\b|\btable\b|kitchen/i.test(p1.says.split('Not paid yet')[1] ?? 'order'), (p1.says.split('Not paid yet')[1] ?? '').slice(0, 300));
 
+    // the bell counts every branch, so what it leads to does too, whichever branch is picked
+    const here = (await one(`insert into stores (tenant_id, name, code) values ($1,'Second','OS9') returning id`, [tid])).id;
+    ctx.branch = here;
+    const pb = await see(PAGE, {});
+    check('B1 with another branch picked, it is still listed, under its own branch', !pb.error && /Shirt ironing/.test(pb.says) && /Branch/.test(pb.says.split('Not paid yet')[1] ?? ''), pb.error ?? pb.says.slice(0, 400));
+    check('B1 and says what to do when no till has it', /If no till has it any more, take it off this list/.test(pb.says));
+    delete ctx.branch;
+    await c.query(`update stores set deleted_at = now() where id = $1`, [here]);
+
     // the dashboard's row leads there too
     const d1 = await see('/backoffice', {});
     check('D1 the dashboard opens', !d1.error, d1.error);

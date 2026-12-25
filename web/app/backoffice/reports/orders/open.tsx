@@ -65,8 +65,8 @@ export function OpenSales({ rows, mode, m, at, many, may }: {
           <h2>Not paid yet ({waiting.length})</h2>
           <p className="muted">
             {shop
-              ? "Still open on a till, so no money is recorded. To finish one, open it under Parked on that till (or on its selling screen), then take payment or clear it."
-              : "Still open on a till, so no money is recorded. To finish one, open it under Orders on that till, then take payment or void what is on it."}
+              ? "Still open on a till, so no money is recorded. To finish one, open it under Parked on that till (or on its selling screen), then take payment or clear it. If no till has it any more, take it off this list."
+              : "Still open on a till, so no money is recorded. To finish one, open it under Orders on that till, then take payment or void what is on it. If no till has it any more, take it off this list."}
           </p>
           {table(waiting, false)}
         </>

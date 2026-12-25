@@ -20,7 +20,7 @@ export type OpenSale = {
   amount: string; lines: { name: string; qty: number }[] | null; hidden: boolean;
 };
 
-// $1 tenant, $2 the branch or null. The amount is the unpaid items as they
+// $1 tenant. Every branch the login may see. The amount is the unpaid items as they
 // stand, before any discount or service charge, as the day's page counts it.
 const SQL = `
   select t.id, t.order_no, t.name, tb.name as table_name, t.created_at, s.name as branch, e.name as by,
@@ -36,9 +36,9 @@ const SQL = `
     join stores s on s.tenant_id = t.tenant_id and s.id = t.store_id
     left join tables tb on tb.tenant_id = t.tenant_id and tb.id = t.table_id
     left join employees e on e.tenant_id = t.tenant_id and e.id = t.opened_by
-   where t.tenant_id = $1 and ($2::uuid is null or t.store_id = $2::uuid) and ${waiting("t")}
+   where t.tenant_id = $1 and ${waiting("t")}
    order by t.created_at limit 200`;
 
-export async function openSales(c: PoolClient, tenantId: string, store: string | null): Promise<OpenSale[]> {
-  return (await c.query(SQL, [tenantId, store])).rows as OpenSale[];
+export async function openSales(c: PoolClient, tenantId: string): Promise<OpenSale[]> {
+  return (await c.query(SQL, [tenantId])).rows as OpenSale[];
 }
