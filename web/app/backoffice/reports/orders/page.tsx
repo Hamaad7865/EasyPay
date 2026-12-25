@@ -5,11 +5,13 @@ import { money } from "@/lib/settings";
 import { args, clock, filters, RECEIPTS, reportStart } from "@/lib/report";
 import { pickedOf } from "@/lib/branch";
 import { tillsAt } from "@/lib/tills";
-import { Empty, PageHead, type Search } from "../../ui";
+import { Empty, Flash, PageHead, type Search } from "../../ui";
 import { ReportFilters, Stat } from "../parts";
 import { BranchPicker } from "../../branch-picker";
 import { TillPicker } from "../../till-picker";
 import { ReceiptCard, type ReceiptHead, receiptParts } from "../../receipt-card";
+import { openSales } from "@/lib/open-sales";
+import { OpenSales } from "./open";
 
 const LIMIT = 300;
 
@@ -38,7 +40,9 @@ export default async function OrderDetails({ searchParams }: { searchParams: Sea
         [...args(ctx.tenantId, f), f.payment],
       )
     ).rows as ReceiptHead[];
-    return { l, f, ok: true as const, s, heads, parts: await receiptParts(c, ctx.tenantId, heads.slice(0, LIMIT).map((h) => h.id)) };
+    const open = await openSales(c, ctx.tenantId, f.store);
+    const may = (await c.query(`select has_perm($1, 'settings.device') as ok`, [ctx.employeeId])).rows[0].ok as boolean;
+    return { l, f, ok: true as const, s, open, may, heads, parts: await receiptParts(c, ctx.tenantId, heads.slice(0, LIMIT).map((h) => h.id)) };
   });
   const shop = ctx.mode === "retail";
   const head = (
@@ -65,6 +69,8 @@ export default async function OrderDetails({ searchParams }: { searchParams: Sea
   return (
     <div>
       {head}
+      <Flash sp={sp} />
+      <OpenSales rows={d.open} mode={ctx.mode} m={m} at={at} many={d.f.store === null && d.l.stores.length > 1} may={d.may} />
       <ReportFilters path="/backoffice/reports/orders" f={d.f} l={d.l} show={["employee", "payment", "kind"]} />
       {shown.length === 0 ? (
         <Empty icon={ClipboardList} title="No receipts in these days">Pick other dates, or clear the filters.</Empty>

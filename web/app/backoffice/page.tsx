@@ -8,6 +8,7 @@ import { fmtRs } from "@/lib/money";
 import { clock, fmtQty, RECEIPTS, TILLS, tills, today } from "@/lib/report";
 import { type Till, tillName, tillOf, withTill } from "@/lib/tills";
 import { lineOffSql } from "@/lib/stock-reports";
+import { listed } from "@/lib/open-sales";
 import { AreaChart, BarChart, DonutChart } from "./eu/charts";
 import { StatCard, type Stat } from "./eu/stat";
 import { RangePicker, Stretch } from "./eu/range";
@@ -89,6 +90,7 @@ const NOW = `
       from tickets t
      where t.tenant_id = $1 and t.status = 'open' and t.deleted_at is null
        and ($3::uuid is null or t.store_id = $3::uuid)
+       and ${listed("t")}
   ),
   oo as (select * from ot where live > 0 or table_id is not null),
   -- where the head says it is: the branch picked, or the account's only branch
@@ -686,12 +688,13 @@ export default async function BackofficeHome({
             ) : (
               <div className="now-big" style={{ paddingBottom: 14 }}>
                 <strong>{now.open_n}</strong>
-                <span>{now.open_n === 1 ? "open order" : "open orders"}</span>
+                <span>{ctx.mode === "retail" ? (now.open_n === 1 ? "open sale" : "open sales") : now.open_n === 1 ? "open order" : "open orders"}</span>
               </div>
             )}
             <NowRow
               icon={ClipboardList}
-              label="Open orders"
+              label={ctx.mode === "retail" ? "Open sales" : "Open orders"}
+              href={now.can ? "/backoffice/reports/orders#open" : undefined}
               hint={
                 now.open_n === 0
                   ? "Nothing is waiting to be paid"

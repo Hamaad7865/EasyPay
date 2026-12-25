@@ -1,5 +1,6 @@
 import { tenantContext } from "@/lib/tenant";
 import { readTenant } from "@/lib/db";
+import { listed, waiting } from "@/lib/open-sales";
 
 // What the bell in the top bar holds: the things that need a look, across the
 // whole account, each with the page where it is put right. They are the
@@ -34,9 +35,7 @@ const SQL = `
   ),
   oo as (
     select t.id, t.created_at from tickets t
-     where t.tenant_id = $1 and t.status = 'open' and t.deleted_at is null
-       and (t.table_id is not null or exists (select 1 from ticket_lines l where l.tenant_id = t.tenant_id and l.ticket_id = t.id
-                                                and l.voided_at is null and l.deleted_at is null and l.paid is not true))
+     where t.tenant_id = $1 and ${waiting("t")} and ${listed("t")}
   )
   select
     (select count(*)::int from receipts r
@@ -81,7 +80,7 @@ export async function GET() {
   if (!shop && ctx.premium && r.pending > 0)
     out.push({ id: `pending-${r.pending}`, tone: "amber", title: `${plural(r.pending, "booking", "bookings")} to confirm`, text: "Nobody has confirmed them yet.", href: "/backoffice/bookings", go: "Open bookings" });
   if (r.stale > 0)
-    out.push({ id: `stale-${r.stale}`, tone: "amber", title: `${plural(r.stale, shop ? "sale" : "order", shop ? "sales" : "orders")} left open since an earlier day`, text: shop ? "Still open on a till: paid and not closed, or forgotten." : "Still open on a till: a table not closed, or a bill not paid.", href: "/backoffice/reports/orders", go: shop ? "Open sales" : "Open orders" });
+    out.push({ id: `stale-${r.stale}`, tone: "amber", title: `${plural(r.stale, shop ? "sale" : "order", shop ? "sales" : "orders")} left open since an earlier day`, text: shop ? "Not paid yet: parked on a till and forgotten, or left behind by one." : "Still open on a till: a table not closed, or a bill not paid.", href: "/backoffice/reports/orders#open", go: shop ? "Open sales" : "Open orders" });
   if (r.no_tax > 0)
     out.push({ id: `notax-${r.no_tax}`, tone: "amber", title: `${thing(r.no_tax, ["has", "have"])} no tax set`, text: `${some(r.no_tax_names, r.no_tax)}. Pick the tax each one carries.`, href: "/backoffice/items?status=notax", go: "Set the tax" });
   if (r.sold_out > 0)
