@@ -31,6 +31,22 @@ class WindowKeysTest {
                 send(KeyEvent.KEY_PRESSED, KeyEvent.VK_BACK_SPACE, '\b'); send(KeyEvent.KEY_PRESSED, KeyEvent.VK_ENTER, '\n'); send(KeyEvent.KEY_PRESSED, KeyEvent.VK_F11, KeyEvent.CHAR_UNDEFINED)
             }
             assertEquals("7.back!", got.toString()); assertEquals(1, full)
+
+            // a person's keys, all the way: held back a moment in case a scanner is typing, then handed on
+            got.setLength(0)
+            lateinit var on: Component
+            SwingUtilities.invokeAndWait { on = inside(w).last { it.keyListeners.isNotEmpty() } }
+            fun send(id: Int, code: Int, c: Char) = SwingUtilities.invokeAndWait {
+                val e = KeyEvent(on, id, System.currentTimeMillis(), 0, code, c)
+                if (!Keys.take(e)) java.awt.KeyboardFocusManager.getCurrentKeyboardFocusManager().redispatchEvent(on, e)
+            }
+            fun strike(c: Char, gap: Long, code: Int = c.code) { send(KeyEvent.KEY_PRESSED, code, c); send(KeyEvent.KEY_TYPED, 0, c); send(KeyEvent.KEY_RELEASED, code, c); Thread.sleep(gap) }
+            fun got(): String { Thread.sleep(200); SwingUtilities.invokeAndWait {}; return got.toString().also { got.setLength(0) } }
+            "4821".forEach { strike(it, 120) }; assertEquals("4821", got())
+            strike('1', 10); strike('2', 120); strike('3', 0); assertEquals("123", got()) // two keys nearly together
+            strike('5', 120); strike('\b', 120, KeyEvent.VK_BACK_SPACE); strike('6', 120); strike('\n', 120, KeyEvent.VK_ENTER); assertEquals("5back6!", got())
+            strike('9', 5); strike('\n', 0, KeyEvent.VK_ENTER); assertEquals("9!", got()) // one key and Enter at once is no scan
+            "200000".forEach { strike(it, 3) }; strike('\n', 0, KeyEvent.VK_ENTER); assertEquals("a scan was typed on the pad", "", got())
         } finally { SwingUtilities.invokeAndWait { w.dispose() } }
     }
 }

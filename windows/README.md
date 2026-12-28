@@ -29,7 +29,8 @@ a line one of the edits stands on, the build stops and names it.
 - A picture of a product is a file, not the camera.
 - It does not offer the Android update as its own.
 
-It keeps its data in `%LOCALAPPDATA%\EasyPay Till`.
+It keeps its data in `%LOCALAPPDATA%\EasyPay Till Data`, apart from the program itself
+(`EasyPay Till`), which an update empties.
 
 ## Build
 

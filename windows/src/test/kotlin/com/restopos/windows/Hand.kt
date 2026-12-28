@@ -102,6 +102,7 @@ class Hand private constructor(private val scene: ComposeScene, private val owne
     }
     fun place(text: String): Offset = written().last { it.words == text }.let { Offset(it.x, it.y) }
 
+    fun changes(): List<Offset> = written().filter { it.words == "Change" }.map { Offset(it.x, it.y) }.sortedBy { it.y }
     fun placeOf(text: String, where: (Offset) -> Boolean): Offset? = written().filter { it.words == text }.map { Offset(it.x, it.y) }.lastOrNull(where)
 
     fun type(text: String, field: Int = 0) {

@@ -84,3 +84,40 @@ class CustomerScreenTest {
         Hand.at(c, "cable-till") { openTheDay(); tap("Ceramic mug, Blue"); Hand.at(c, "cable", 1280, 800, { com.restopos.feature.display.CablePicture() }) { until("Ceramic mug, Blue"); until("Rs 320.00"); shot("customer") } }
     }
 }
+class MorePagesTest {
+    @Test fun shop() = Hand.at(Walk.till("more", false), "more-shop") {
+        openTheDay()
+        val dots = place("Sale"); click(1320f, dots.y); wait(500); shot("more")
+        tap("Deposits", part = true); wait(600); shot("deposits")
+        tap("Sell", first = true); wait(400); click(1320f, dots.y); wait(500); tap("ccounts", part = true); wait(600); shot("accounts"); tap("Sell", first = true)
+        tap("Products & stock"); wait(400); tap("Promotions"); wait(600); shot("promotions")
+        tap("Products & stock"); wait(400); wheel(600f, 600f, 5f); tap("Linen shirt"); wait(600); shot("product"); back()
+        tap("New product"); wait(500); shot("new-product"); back()
+        tap("Customers", first = true); tap("New customer"); wait(500); shot("new-customer")
+        type("Priya", 1); shot("customer-typed")
+    }
+    @Test fun restaurant() = Hand.at(Walk.till("more-r", true), "more-restaurant") {
+        openTheDay()
+        menu("Menu & stock"); shot("menu-stock"); menu("Reports"); shot("reports")
+        tap("Bookings"); tap("New booking"); wait(500); shot("booking"); back()
+        tap("Takeaway"); tap("New takeaway"); wait(500); shot("takeaway"); back()
+        tap("Tables"); tap("1"); tap("2", first = false); wait(500); shot("order")
+        tap("Ceramic mug, Blue".let { "Cotton scarf, Red" }); tap("Denim jacket, M"); tap("Split"); wait(600); shot("split")
+    }
+    @Test fun refund() { val paper = Paper(); Hand.at(Walk.till("refund", true, paper), "refund") {
+        openTheDay(); tap("Quick sale"); tap("Cotton scarf, Red"); tap("Pay"); wait(600); tap("Exact"); tap("Charge", part = true); until("Payment complete"); shot("done"); tap("Next sale")
+        tap("Receipts", first = true); wait(500); tap("Cancel order"); wait(500); tap("Rung up by mistake"); shot("cancel"); tap("Cancel, give back", part = true); wait(1200); shot("cancelled")
+        assertTrue(paper.words(), "REFUND" in paper.words() && "DM-T1-R000002" in paper.words())
+    } }
+    @Test fun setUp() = Hand.at(Walk.till("setup", true, setup = true), "set-up") {
+        shot("first"); tap("Finish setting up"); tap("Aisha"); keys("4821"); wait(1200); shot("next")
+        until("is ready to sell")
+        // each line of the list opens its own page, and Esc comes back to it
+        for (i in 0..4) {
+            val at = changes().getOrNull(i) ?: lost("line ${i + 1} is not in the list")
+            click(at.x, at.y); wait(700); shot("page${i + 1}"); assertTrue("line ${i + 1} opened nothing", !has("is ready to sell")); back(); until("is ready to sell")
+        }
+    }
+    @Test fun kitchenScreen() { val c = Demo.till("kitchen") { it.get<com.restopos.core.sync.SessionStore>().setKitchen("482913") }; Hand.at(c, "kitchen-screen") { wait(800); shot("kitchen") } }
+    @Test fun customerDisplay() { val c = Demo.till("display") { it.get<com.restopos.core.sync.SessionStore>().setDisplay("482913") }; Hand.at(c, "display-screen") { wait(800); shot("display") } }
+}

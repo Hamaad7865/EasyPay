@@ -7,10 +7,11 @@ import kotlin.system.exitProcess
 
 // The program itself: where it keeps its things, that it runs once, and how it starts again.
 object Program {
-    // Apart from the first Windows till's folder (EasyPay): nothing of that one is read or written over.
+    // Apart from the first Windows till's folder (EasyPay), and from the folder the installer puts the program
+    // in (EasyPay Till), which an update or an uninstall empties: a sale must never lie there.
     val home: File by lazy {
         System.getProperty("easypay.data")?.let { File(it) }
-            ?: File(System.getenv("LOCALAPPDATA") ?: System.getProperty("user.home"), "EasyPay Till")
+            ?: File(System.getenv("LOCALAPPDATA") ?: System.getProperty("user.home"), "EasyPay Till Data")
     }
 
     private var lock: FileLock? = null

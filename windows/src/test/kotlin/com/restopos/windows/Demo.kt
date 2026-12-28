@@ -26,9 +26,9 @@ object Demo {
         Injector.main = parts
         if (restaurant != null) runBlocking {
             DemoShop.seed(context, parts.get<TillDatabase>(), parts.get<SessionStore>(), restaurant, plan, setup, null, deposits, accounts)
-            more(parts)
             Journey.alone = parts.get<com.restopos.core.print.Printing>().settings().alone
         }
+        runBlocking { more(parts) }
         // as begin() does
         parts.get<com.restopos.core.data.DueReminders>().start()
         parts.get<com.restopos.core.data.AutoClose>().start()

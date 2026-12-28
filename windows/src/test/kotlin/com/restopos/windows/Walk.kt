@@ -23,7 +23,7 @@ class Paper {
 
 // The made-up shop or restaurant on a till with that printer, and the ways about it that every walk shares.
 object Walk {
-    fun till(name: String, restaurant: Boolean, paper: Paper = Paper(), light: Boolean = false): Context = Demo.till(name, restaurant, deposits = !restaurant, accounts = !restaurant) { parts ->
+    fun till(name: String, restaurant: Boolean, paper: Paper = Paper(), light: Boolean = false, setup: Boolean = false): Context = Demo.till(name, restaurant, setup = setup, deposits = !restaurant, accounts = !restaurant) { parts ->
         val s = parts.get<SessionStore>()
         s.setLightMode(light)
         parts.get<TillDatabase>().ops().upsertPrinters(listOf(PrinterEntity(
