@@ -14,6 +14,7 @@ import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.WindowPlacement
+import androidx.compose.ui.window.WindowPosition
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
 import com.restopos.core.data.AutoClose
@@ -48,15 +49,19 @@ fun main() {
     if (!Program.only()) return
     val context = Context(Program.home)
     begin(context)
+    // -Deasypay.check=true: an installed program looked over by a script. It opens beside the screen, says
+    // in its folder that its first screen was drawn, and closes.
+    val check = System.getProperty("easypay.check") == "true"
     application {
-        val state = rememberWindowState(placement = WindowPlacement.Maximized, size = DpSize(1280.dp, 760.dp))
+        val state = if (check) rememberWindowState(position = WindowPosition((-4000).dp, (-4000).dp), size = DpSize(1280.dp, 760.dp))
+            else rememberWindowState(placement = WindowPlacement.Maximized, size = DpSize(1280.dp, 760.dp))
         var before by remember { mutableStateOf(WindowPlacement.Maximized) }
         fun full() {
             if (state.placement == WindowPlacement.Fullscreen) state.placement = before
             else { before = state.placement; state.placement = WindowPlacement.Fullscreen }
         }
         Window(
-            onCloseRequest = ::exitApplication, state = state, title = "EasyPay Till",
+            onCloseRequest = ::exitApplication, state = state, title = "EasyPay Till", focusable = !check,
             icon = remember { BitmapPainter(org.jetbrains.skia.Image.makeFromEncoded(R::class.java.classLoader.getResourceAsStream("easypay-icon.png")!!.readBytes()).toComposeImageBitmap()) },
             // what nothing on the screen took
             onKeyEvent = { e -> Keys.left(e) { full() } },
@@ -80,6 +85,7 @@ fun main() {
             // A till that goes dark between orders is a nuisance; Settings, Display can let it.
             val awake by remember { Injector.main.get<SessionStore>() }.keepAwake.collectAsState(initial = true)
             LaunchedEffect(awake) { while (awake) { runCatching { Kernel32.INSTANCE.SetThreadExecutionState(1 or 2) }; delay(30_000) } }
+            if (check) LaunchedEffect(Unit) { delay(6000); java.io.File(Program.home, "check.txt").writeText("${BuildConfig.VERSION_NAME} ${window.width}x${window.height}"); exitApplication() }
             Till(context)
         }
         CableDisplay()

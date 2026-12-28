@@ -138,7 +138,7 @@ class Hand private constructor(private val scene: ComposeScene, private val owne
     }
     // the words brought into view with the wheel, where the list is long: the pointer over x, y
     fun seek(text: String, x: Float, y: Float) {
-        repeat(12) { if (written().any { it.words == text && it.y < height - 12 }) return; wheel(x, y, 2f) }
+        repeat(12) { if (written().any { it.words == text && it.x < x + 200 && it.y < height - 12 }) return; wheel(x, y, 2f) }
         lost("no \"$text\" to scroll to")
     }
 

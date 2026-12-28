@@ -27,7 +27,7 @@ class ShopSaleTest {
         // a code scanned here is no amount of money; one typed is, and Enter on it is nothing
         scan("2000000003023"); assertTrue("the scan was typed as money: " + all(), all().count { it == "Rs 0.00" } >= 2)
         keys("400"); until("Rs 20.00"); tap("Charge", part = true); until("Exchange complete"); wait(800); shot("exchanged")
-        assertTrue(paper.words(), "DM-T1-000002" in paper.words())
+        listOf("DM-T1-R000002", "Exchange, to the new sale", "DM-T1-000003", "Returned goods").forEach { assertTrue("$it was not printed", it in paper.words()) }
     } }
 }
 class RestaurantOrderTest {
