@@ -1,0 +1,9 @@
+feature/retail/RetailSell.kt
+<<<<
+        SheetHead(a.title, a.sub, onDismiss)
+        Row(Modifier.fillMaxWidth().height(64.dp).clip(RoundedCornerShape(14.dp)).background(V.Well).padding(horizontal = 18.dp), verticalAlignment = Alignment.CenterVertically) {
+====
+        com.restopos.windows.TypedKeys(enter = { val out = typed; onDismiss(); a.done(out) }) { press(if (it == "back") "⌫" else it) }
+        SheetHead(a.title, a.sub, onDismiss)
+        Row(Modifier.fillMaxWidth().height(64.dp).clip(RoundedCornerShape(14.dp)).background(V.Well).padding(horizontal = 18.dp), verticalAlignment = Alignment.CenterVertically) {
+>>>>

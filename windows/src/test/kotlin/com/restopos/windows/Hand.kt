@@ -2,6 +2,7 @@
 package com.restopos.windows
 
 import android.content.Context
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.geometry.Offset
@@ -35,7 +36,7 @@ import javax.swing.SwingUtilities
 // Somebody at the till, with no screen: the till is drawn into memory on the
 // same thread its window is, tapped by the words on its keys, and photographed
 // into build/shots. Nothing of it shows on the computer it runs on.
-class Hand private constructor(private val scene: ComposeScene, private val owners: List<SemanticsOwner>, private val surface: Surface, folder: String, private val broke: () -> Throwable?) {
+class Hand private constructor(private val scene: ComposeScene, private val owners: List<SemanticsOwner>, private val surface: Surface, private val height: Int, folder: String, private val broke: () -> Throwable?) {
     private val out = File(System.getProperty("easypay.shots") ?: "build/shots", folder).apply { deleteRecursively(); mkdirs() }
 
     private fun <T> ui(work: () -> T): T {
@@ -44,7 +45,7 @@ class Hand private constructor(private val scene: ComposeScene, private val owne
         return r!!.getOrThrow()
     }
     private fun draw() = ui { surface.canvas.clear(0xFF000000.toInt()); scene.render(surface.canvas.asComposeCanvas(), System.nanoTime()) }
-    fun wait(ms: Int = 450) {
+    fun wait(ms: Int = 350) {
         val end = System.currentTimeMillis() + ms
         while (System.currentTimeMillis() < end) { draw(); broke()?.let { throw AssertionError("the till stopped: $it", it) }; Thread.sleep(12) }
     }
@@ -71,8 +72,10 @@ class Hand private constructor(private val scene: ComposeScene, private val owne
     fun lost(why: String): Nothing { shot("LOST"); error("$why. On the screen: " + all().joinToString(" | ").take(3500)) }
 
     // the last one with these words: what is on top was drawn last
-    fun tap(text: String, part: Boolean = false, first: Boolean = false, wait: Int = 450) {
-        val at = written().filter { if (part) it.words.contains(text) else it.words == text }
+    fun tap(text: String, part: Boolean = false, first: Boolean = false, wait: Int = 350) {
+        fun find() = written().filter { if (part) it.words.contains(text) else it.words == text }
+        var at = find()
+        for (i in 1..30) { if (at.isNotEmpty()) break; wait(120); at = find() }
         if (at.isEmpty()) lost("no \"$text\" to tap")
         val n = if (first) at.first() else at.last()
         click(n.x, n.y); wait(wait)
@@ -99,6 +102,8 @@ class Hand private constructor(private val scene: ComposeScene, private val owne
     }
     fun place(text: String): Offset = written().last { it.words == text }.let { Offset(it.x, it.y) }
 
+    fun placeOf(text: String, where: (Offset) -> Boolean): Offset? = written().filter { it.words == text }.map { Offset(it.x, it.y) }.lastOrNull(where)
+
     fun type(text: String, field: Int = 0) {
         val f = nodes().filter { n -> ui { n.config.getOrNull(SemanticsActions.SetText) != null } }.getOrNull(field) ?: lost("no field $field")
         ui { f.config[SemanticsActions.SetText].action!!.invoke(AnnotatedString(text)) }
@@ -110,7 +115,32 @@ class Hand private constructor(private val scene: ComposeScene, private val owne
         text.forEach { c -> ui { Keys.left(KeyEvent(on, KeyEvent.KEY_TYPED, System.currentTimeMillis(), 0, 0, c)) }; wait(60) }
         wait()
     }
-    fun back() { ui { Keys.back() }; wait() }
+    // a scanner: the keys of the code, 5 ms apart, and Enter; what the till does not keep is typed on
+    fun scan(code: String) {
+        val on = JPanel(); var at = System.currentTimeMillis()
+        ui {
+            code.forEach { c -> at += 5; val e = KeyEvent(on, KeyEvent.KEY_TYPED, at, 0, 0, c); if (!Keys.take(e)) Keys.left(e) }
+            val e = KeyEvent(on, KeyEvent.KEY_PRESSED, at + 5, 0, KeyEvent.VK_ENTER, '\n'); if (!Keys.take(e)) Keys.left(e)
+            Keys.take(KeyEvent(on, KeyEvent.KEY_RELEASED, at + 6, 0, KeyEvent.VK_ENTER, '\n'))
+        }
+        wait(700)
+    }
+    // Esc and Enter: what is on the screen has it first (a pop-up closes), then the till, as in the window
+    fun back() = press(KeyEvent.VK_ESCAPE, androidx.compose.ui.input.key.Key.Escape)
+    fun enter() = press(KeyEvent.VK_ENTER, androidx.compose.ui.input.key.Key.Enter)
+    private fun press(code: Int, key: androidx.compose.ui.input.key.Key) {
+        val e = KeyEvent(JPanel(), KeyEvent.KEY_PRESSED, System.currentTimeMillis(), 0, code, KeyEvent.CHAR_UNDEFINED)
+        ui {
+            if (!scene.sendKeyEvent(androidx.compose.ui.input.key.KeyEvent(key, androidx.compose.ui.input.key.KeyEventType.KeyDown))) Keys.left(e)
+            scene.sendKeyEvent(androidx.compose.ui.input.key.KeyEvent(key, androidx.compose.ui.input.key.KeyEventType.KeyUp))
+        }
+        wait()
+    }
+    // the words brought into view with the wheel, where the list is long: the pointer over x, y
+    fun seek(text: String, x: Float, y: Float) {
+        repeat(12) { if (written().any { it.words == text && it.y < height - 12 }) return; wheel(x, y, 2f) }
+        lost("no \"$text\" to scroll to")
+    }
 
     private var n = 0
     fun shot(name: String) {
@@ -119,7 +149,7 @@ class Hand private constructor(private val scene: ComposeScene, private val owne
     }
 
     companion object {
-        fun at(context: Context, folder: String, width: Int = 1366, height: Int = 768, work: Hand.() -> Unit) {
+        fun at(context: Context, folder: String, width: Int = 1366, height: Int = 768, what: @Composable () -> Unit = { Till(context) }, work: Hand.() -> Unit) {
             val owners = java.util.concurrent.CopyOnWriteArrayList<SemanticsOwner>()
             var broke: Throwable? = null
             lateinit var scene: ComposeScene
@@ -143,9 +173,9 @@ class Hand private constructor(private val scene: ComposeScene, private val owne
                     density = Density(1f), size = IntSize(width, height),
                     coroutineContext = Dispatchers.Main + CoroutineExceptionHandler { _, e -> broke = broke ?: e }, platformContext = platform,
                 )
-                scene.setContent { CompositionLocalProvider(LocalLifecycleOwner provides alive) { Till(context) } }
+                scene.setContent { CompositionLocalProvider(LocalLifecycleOwner provides alive) { what() } }
             }
-            try { Hand(scene, owners, Surface.makeRasterN32Premul(width, height), folder) { broke }.apply { wait(1200); work() } }
+            try { Hand(scene, owners, Surface.makeRasterN32Premul(width, height), height, folder) { broke }.apply { wait(1200); work() } }
             finally { SwingUtilities.invokeAndWait { scene.close() } }
         }
     }

@@ -69,5 +69,7 @@ fun CablePicture() {
     val pictures = remember(rows.map { it.hash }) {
         rows.mapNotNull { r -> runCatching { android.graphics.BitmapFactory.decodeByteArray(r.jpeg, 0, r.jpeg.size)?.asImageBitmap() }.getOrNull() }
     }
-    picture?.let { CustomerScreen(it.copy(message = message), logo, pictures) }
+    androidx.compose.material3.ProvideTextStyle(com.restopos.windows.TextStyle()) {
+        picture?.let { CustomerScreen(it.copy(message = message), logo, pictures) }
+    }
 }

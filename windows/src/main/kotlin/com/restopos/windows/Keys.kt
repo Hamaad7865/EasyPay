@@ -6,6 +6,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.awt.awtEventOrNull
 import com.restopos.core.common.Scanner
 import java.awt.KeyboardFocusManager
 import java.awt.event.KeyEvent
@@ -30,7 +31,7 @@ object Keys {
     // ---- the number pads drawn on the screen, typed on with the real keys ----
     // the pad on top has them; "0".."9", ".", "back"
     val pads = ArrayList<Pad>()
-    class Pad(val press: (String) -> Unit)
+    class Pad(val enter: () -> Boolean, val press: (String) -> Unit)
 
     // A key nothing on the screen took (the window asks last). Compose's fields take what is typed in them before this.
     fun left(e: KeyEvent): Boolean {
@@ -38,12 +39,20 @@ object Keys {
         if (e.id == KeyEvent.KEY_PRESSED) {
             if (e.keyCode == KeyEvent.VK_ESCAPE) return back()
             if (e.keyCode == KeyEvent.VK_BACK_SPACE && pad != null) { pad.press("back"); return true }
+            if (e.keyCode == KeyEvent.VK_ENTER && pad != null) return pad.enter()
         }
         if (e.id == KeyEvent.KEY_TYPED && pad != null) {
             val c = if (e.keyChar == ',') '.' else e.keyChar
             if (c in '0'..'9' || c == '.') { pad.press(c.toString()); return true }
         }
         return false
+    }
+
+    // the same, as the window hands it over
+    fun left(e: androidx.compose.ui.input.key.KeyEvent, full: () -> Unit): Boolean {
+        val key = e.awtEventOrNull ?: return false
+        if (key.id == KeyEvent.KEY_PRESSED && key.keyCode == KeyEvent.VK_F11) { full(); return true }
+        return left(key)
     }
 
     // ---- scans ----
@@ -82,7 +91,8 @@ object Keys {
             if (e.id == KeyEvent.KEY_PRESSED && e.keyCode == KeyEvent.VK_BACK_SPACE) { Scanner.wedge.backspace(); return true }
             return ends(e) || (e.id == KeyEvent.KEY_TYPED && writes(e)) || e.keyCode == KeyEvent.VK_BACK_SPACE
         }
-        if (Scanner.takes(InputDevice.SCANNER)) return hold(e, typed, ending)
+        // with a number pad on the screen too: a code scanned there is not an amount
+        if (Scanner.takes(InputDevice.SCANNER) || pads.isNotEmpty()) return hold(e, typed, ending)
         // by speed alone: the code's own keys were typed where the focus is, its Enter is not pressed there
         if (typed) Scanner.key(code(e), false, e.`when`)
         if (ending && e.keyCode == KeyEvent.VK_ENTER) Scanner.key(0, true, e.`when`)?.let { Scanner.scanned(it); swallow = true; return true }
@@ -122,10 +132,11 @@ object Keys {
     }
 }
 
-// A pad of number keys drawn on the screen takes the keyboard's too, while it is on show.
+// A pad of number keys drawn on the screen takes the keyboard's too, while it is on show; Enter is its Done, where it has one.
 @Composable
-fun TypedKeys(press: (String) -> Unit) {
+fun TypedKeys(enter: (() -> Unit)? = null, press: (String) -> Unit) {
     val now by rememberUpdatedState(press)
-    val pad = remember { Keys.Pad { now(it) } }
+    val done by rememberUpdatedState(enter)
+    val pad = remember { Keys.Pad({ done?.let { it(); true } ?: false }) { now(it) } }
     DisposableEffect(pad) { Keys.pads += pad; onDispose { Keys.pads -= pad } }
 }

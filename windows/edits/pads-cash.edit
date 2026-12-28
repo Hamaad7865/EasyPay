@@ -1,0 +1,7 @@
+feature/cash/Cash.kt
+<<<<
+            val last = if (Money.decimals > 0) "." else "00"
+====
+            val last = if (Money.decimals > 0) "." else "00"
+            com.restopos.windows.TypedKeys { if (it != "." || last == ".") vm.key(if (it == "back") "del" else it) }
+>>>>

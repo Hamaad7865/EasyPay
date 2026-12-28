@@ -99,10 +99,11 @@ class SpoolJob private constructor(private val printer: HANDLE) {
     fun drop() { Spooler.INSTANCE.AbortPrinter(printer); Winspool.INSTANCE.ClosePrinter(printer) }
 
     companion object {
-        fun start(name: String): SpoolJob? {
+        // `file`: where a printer that writes files puts this one, instead of asking
+        fun start(name: String, file: String? = null): SpoolJob? {
             val h = HANDLEByReference()
             if (!Winspool.INSTANCE.OpenPrinter(name, h, null)) return null
-            val doc = DocInfo().apply { pDocName = "EasyPay"; pDatatype = "RAW" }
+            val doc = DocInfo().apply { pDocName = "EasyPay"; pOutputFile = file; pDatatype = "RAW" }
             if (Spooler.INSTANCE.StartDocPrinter(h.value, 1, doc) == 0) { Winspool.INSTANCE.ClosePrinter(h.value); return null }
             if (!Spooler.INSTANCE.StartPagePrinter(h.value)) { Spooler.INSTANCE.EndDocPrinter(h.value); Winspool.INSTANCE.ClosePrinter(h.value); return null }
             return SpoolJob(h.value)

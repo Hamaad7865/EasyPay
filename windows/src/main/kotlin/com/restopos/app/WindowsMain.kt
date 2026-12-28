@@ -38,7 +38,6 @@ import kotlinx.coroutines.launch
 import java.awt.AWTEvent
 import java.awt.Dimension
 import java.awt.Toolkit
-import java.awt.event.KeyEvent
 import java.awt.event.MouseEvent
 import java.awt.event.WindowAdapter
 import java.awt.event.WindowEvent
@@ -60,12 +59,7 @@ fun main() {
             onCloseRequest = ::exitApplication, state = state, title = "EasyPay Till",
             icon = remember { BitmapPainter(org.jetbrains.skia.Image.makeFromEncoded(R::class.java.classLoader.getResourceAsStream("easypay-icon.png")!!.readBytes()).toComposeImageBitmap()) },
             // what nothing on the screen took
-            onKeyEvent = { e ->
-                val key = e.nativeKeyEvent as? KeyEvent
-                if (key == null) false
-                else if (key.id == KeyEvent.KEY_PRESSED && key.keyCode == KeyEvent.VK_F11) { full(); true }
-                else Keys.left(key)
-            },
+            onKeyEvent = { e -> Keys.left(e) { full() } },
         ) {
             DisposableEffect(Unit) {
                 window.minimumSize = Dimension(960, 600)

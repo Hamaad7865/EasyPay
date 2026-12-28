@@ -1,0 +1,23 @@
+feature/pay/Pay.kt
+<<<<
+                if (ui.cash && !settled) {
+                    BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+====
+                if (ui.cash && !settled) {
+                    com.restopos.windows.TypedKeys { if (it != ".") vm.key(if (it == "back") "del" else it) }
+                    BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+>>>>
+<<<<
+        SheetHead("How much now?", "Of the ${Money.format(remaining)} that remain. The rest is paid after it, another way.", onDismiss)
+====
+        com.restopos.windows.TypedKeys(enter = { if (cents > 0) onSet(part) }) { typed = PayParts.key(typed, if (it == "back") "del" else it) }
+        SheetHead("How much now?", "Of the ${Money.format(remaining)} that remain. The rest is paid after it, another way.", onDismiss)
+>>>>
+<<<<
+        SheetHead(
+            "${p.who}'s points",
+====
+        com.restopos.windows.TypedKeys(enter = { if (use > 0) onUse(use) }) { typed = PayParts.key(typed, if (it == "back") "del" else it) }
+        SheetHead(
+            "${p.who}'s points",
+>>>>
