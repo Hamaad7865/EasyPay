@@ -2,14 +2,17 @@
 
 import { useActionState, useState } from "react";
 import { storeLines } from "@/lib/store-lines";
+import type { TillPlatform } from "@/lib/till-platform";
 import { Submit } from "../../../backoffice/busy";
+import { PlatformPick } from "../../platform";
 
-export type StoresAnswer = { error: string } | null;
+export type StoresAnswer = { error: string; platform?: TillPlatform } | null;
 export type StoresAction = (was: StoresAnswer, f: FormData) => Promise<StoresAnswer>;
 
 // Many stores at once, typed or pasted from a spreadsheet. What was read of each line is shown before anything is
 // added, so an address in the wrong place is seen here and not on a receipt; a line that cannot be added says why.
-// The text stays in the box when the server refuses it: a list of twenty is not typed twice.
+// The text stays in the box when the server refuses it, and what their tills run on stays picked: a list of twenty is
+// not typed twice.
 export function ManyStores({ tenant, taken, addStores }: { tenant: string; taken: string[]; addStores: StoresAction }) {
   const [text, setText] = useState("");
   const [answer, add] = useActionState(addStores, null);
@@ -35,6 +38,10 @@ export function ManyStores({ tenant, taken, addStores }: { tenant: string; taken
             S3. An address or a phone left out can be added in the back office, under Company details.
           </span>
         </label>
+        <div className="field">
+          Their tills run on
+          <PlatformPick key={answer?.platform} label="Their tills run on" start={answer?.platform} />
+        </div>
         {answer?.error && <div className="note danger" role="alert">{answer.error}</div>}
         {read.length > 0 && (
           <div className="adm-scroll">

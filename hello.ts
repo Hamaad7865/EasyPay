@@ -329,6 +329,13 @@ app.post("/seed-demo", async (c) => {
   return c.json(seeded.rows[0].r);
 });
 
+// What a till runs on (migration 0166): an Android tablet or a Windows computer.
+// The Windows till says so. The Android builds up to 0.9.40 say nothing, so
+// nothing said is Android; the first Windows build said it in its version only.
+function platformOf(body: { platform?: unknown; appVersion?: unknown }): "android" | "windows" {
+  return body.platform === "windows" || (body.platform === undefined && String(body.appVersion ?? "").startsWith("windows-")) ? "windows" : "android";
+}
+
 // Device registration for store/device selection (Phase 1).
 // Upsert on the client-minted device id (spec 15, required). A code already
 // held by ANOTHER device in the store is 409 (two tills on the default T1
@@ -343,7 +350,7 @@ app.post("/devices/register", async (c) => {
   }
   if (suspended(auth)) return c.json(SUSPENDED, 403);
   if (!(await maySetUpTills(auth.employeeId))) return c.json(NOT_FOR_TILLS, 403);
-  type DeviceBody = { storeId?: string; deviceId?: string; name?: string; code?: string; appVersion?: string };
+  type DeviceBody = { storeId?: string; deviceId?: string; name?: string; code?: string; appVersion?: string; platform?: string };
   const body: DeviceBody = await c.req.json<DeviceBody>().catch((): DeviceBody => ({}));
   const storeId = body.storeId ?? "";
   const name = (body.name ?? "Terminal").trim();
@@ -377,13 +384,13 @@ app.post("/devices/register", async (c) => {
     }
     const rows = await asTenant<{ id: string; last_receipt_seq: string }>(auth.tenantId, (q) =>
       q(
-        `insert into pos_devices (id, tenant_id, store_id, name, code, app_version, last_seen_at)
-           values ($1, $2, $3, $4, $5, $6, now())
+        `insert into pos_devices (id, tenant_id, store_id, name, code, app_version, platform, last_seen_at)
+           values ($1, $2, $3, $4, $5, $6, $7, now())
          on conflict (id) do update
            set name = excluded.name, code = excluded.code, app_version = excluded.app_version,
-             last_seen_at = now()
+             platform = excluded.platform, last_seen_at = now()
          returning id, last_receipt_seq`,
-        [deviceId, auth.tenantId, storeId, name, code, body.appVersion ?? null],
+        [deviceId, auth.tenantId, storeId, name, code, body.appVersion ?? null, platformOf(body)],
       ).then((r) => r.rows),
     );
     // The till's own key for syncing, given once. Without it the till still
@@ -454,12 +461,13 @@ async function wasRemoved(deviceId: string): Promise<boolean> {
 //   404  not a code of ours
 //   409  used by another tablet, taken back, or the tablet was replaced; or not the
 //        code of the till a backup is of (mustBe: what a tablet filled from one sends);
-//        or the tablet was a till that was removed, and still holds that till's sales
+//        or the tablet was a till that was removed, and still holds that till's sales;
+//        or the code is for a Windows till and an Android one asks, or the other way round
 //   403  the business is suspended, or the till was deactivated
 // The code is never written to the log.
-type Redeemed = { ok: boolean; why?: string; tenant_id?: string; business?: string; store_id?: string; device_id?: string; key?: string; last_receipt_seq?: string | number; name?: string; code?: string; moved?: boolean };
+type Redeemed = { ok: boolean; why?: string; platform?: string; tenant_id?: string; business?: string; store_id?: string; device_id?: string; key?: string; last_receipt_seq?: string | number; name?: string; code?: string; moved?: boolean };
 app.post("/devices/redeem", async (c) => {
-  type CodeBody = { code?: string; deviceId?: string; tablet?: string; name?: string; appVersion?: string; mustBe?: string };
+  type CodeBody = { code?: string; deviceId?: string; tablet?: string; name?: string; appVersion?: string; mustBe?: string; platform?: string };
   const body: CodeBody = await c.req.json<CodeBody>().catch((): CodeBody => ({}));
   const code = String(body.code ?? "").slice(0, 64);
   const deviceId = String(body.deviceId ?? "");
@@ -473,8 +481,8 @@ app.post("/devices/redeem", async (c) => {
   if (await wasRemoved(deviceId)) return c.json(REMOVED, 409);
   let r: Redeemed | undefined;
   try {
-    r = (await pool.query(`select redeem_tablet_code($1, $2::uuid, $3, $4, $5, $6::uuid) as r`, [
-      code, deviceId, tablet, typeof body.name === "string" ? body.name : null, typeof body.appVersion === "string" ? body.appVersion : null, mustBe,
+    r = (await pool.query(`select redeem_tablet_code($1, $2::uuid, $3, $4, $5, $6::uuid, $7) as r`, [
+      code, deviceId, tablet, typeof body.name === "string" ? body.name : null, typeof body.appVersion === "string" ? body.appVersion : null, mustBe, platformOf(body),
     ])).rows[0]?.r;
   } catch (err) {
     console.error("code not checked:", (err as Error).message);
@@ -488,6 +496,14 @@ app.post("/devices/redeem", async (c) => {
     if (why === "till-off") return c.json({ error: "The till this code is for was deactivated. Contact EasyPay.", why }, 403);
     if (why === "no-owner") return c.json({ error: "This business has no owner login, so its tablets cannot be set up yet. Contact EasyPay.", why }, 409);
     if (why === "other-till") return c.json({ error: "This code is not this till's. Ask EasyPay for the code made for this till's tablet.", why }, 409);
+    if (why === "wrong-platform") {
+      return c.json({
+        error: r?.platform === "windows"
+          ? "This code is for a Windows till, and this is an Android one. Ask EasyPay for a code for an Android till."
+          : "This code is for an Android till, and this is a Windows one. Ask EasyPay for a code for a Windows till.",
+        why,
+      }, 409);
+    }
     if (why === "bad-device") return c.json({ error: "This tablet could not be set up as a new till. Contact EasyPay.", why }, 409);
     return c.json({ error: "That is not a code EasyPay gave. Check it and type it again.", why: "bad-code" }, 404);
   }

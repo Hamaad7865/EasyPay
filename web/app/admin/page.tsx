@@ -1,8 +1,9 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
-import { db, everyBranch, withTenant } from "@/lib/db";
+import { db, everyBranch, withOwner, withTenant } from "@/lib/db";
 import { hashPin, isPin } from "@/lib/pin";
 import { adminMessage, requirePlatformAdmin } from "@/lib/platform";
+import { asTillPlatform } from "@/lib/till-platform";
 import { loginForRestaurant, passwordProblem, removeLogin } from "@/lib/platform-auth";
 import { one, type Search, startOf } from "../backoffice/ui";
 import { AdminHome, type TenantRow } from "./view";
@@ -23,11 +24,13 @@ async function createTenant(formData: FormData) {
   const email = text("email").toLowerCase();
   const plan = text("plan") || "offline";
   const type = text("type") === "retail" ? "retail" : "restaurant";
+  const platform = asTillPlatform(formData.get("platform"));
   const password = String(formData.get("password") ?? "");
   const pin = String(formData.get("pin") ?? "").trim();
 
   if (!name) fail("Give the client a name.");
   if (pin && !isPin(pin)) fail("A PIN is 4 digits.");
+  if (!platform) return fail(adminMessage(new Error("bad-platform")));
   if (!ownerName) fail("Give the owner's name.");
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) fail("That email address does not look right.");
   if (!/^[A-Z0-9]{1,12}$/.test(code)) fail("Store code must be 1 to 12 letters or digits.");
@@ -41,18 +44,23 @@ async function createTenant(formData: FormData) {
   let tenantId = "";
   let ownerId = "";
   try {
-    const made = await db().query(`select platform.create_tenant_of_type($1, $2, $3, $4, $5, $6, $7, $8) as r`, [
-      admin.userId,
-      name,
-      store,
-      code,
-      ownerName,
-      userId,
-      plan,
-      type,
-    ]);
-    tenantId = made.rows[0].r.tenant_id as string;
-    ownerId = made.rows[0].r.employee_id as string;
+    // the client and what its first store's tills run on (0166), both or neither
+    const made = await withOwner(async (c) => {
+      const r = (await c.query(`select platform.create_tenant_of_type($1, $2, $3, $4, $5, $6, $7, $8) as r`, [
+        admin.userId,
+        name,
+        store,
+        code,
+        ownerName,
+        userId,
+        plan,
+        type,
+      ])).rows[0].r as { tenant_id: string; store_id: string; employee_id: string };
+      await c.query(`select platform.set_store_platform($1, $2, $3)`, [admin.userId, r.store_id, platform]);
+      return r;
+    });
+    tenantId = made.tenant_id;
+    ownerId = made.employee_id;
   } catch (e) {
     if (created) await removeLogin(userId);
     fail(adminMessage(e));
@@ -103,6 +111,7 @@ export default async function AdminHomePage({ searchParams }: { searchParams: Se
               (select count(*)::int from employees e
                 where e.tenant_id = t.id and e.auth_user_id is not null and e.deleted_at is null) as logins,
               (select count(*)::int from pos_devices d where d.tenant_id = t.id and d.deleted_at is null) as devices,
+              (select count(*)::int from pos_devices d where d.tenant_id = t.id and d.deleted_at is null and d.platform = 'windows') as windows,
               (select max(r.created_at) from receipts r where r.tenant_id = t.id) as last_sale
          from tenants t
         where t.deleted_at is null

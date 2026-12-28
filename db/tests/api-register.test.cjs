@@ -123,6 +123,12 @@ function check(name, cond, extra) {
     const pull = await call('GET', `/sync/pull?storeId=${store}&cursor=0&limit=5`, key2);
     check('A2 and the till syncs with that key', pull.status === 200, pull.status + ' ' + pull.said.slice(0, 80));
 
+    // A2b what a till set up with a login runs on is what it says of itself (0166)
+    const runsOn = async (dev) => (await q1(`select platform from pos_devices where id = $1`, [dev]))?.platform;
+    const pc = { ...till('W1'), platform: 'windows' };
+    const onPc = await call('POST', '/devices/register', owner.bearer, pc);
+    check('A2b a Windows till is known as one, and one that says nothing is an Android one', onPc.status === 200 && (await runsOn(pc.deviceId)) === 'windows' && (await runsOn(t3.deviceId)) === 'android', String(onPc.status));
+
     // A3 a key for a till that is already there
     const noKey = await call('POST', '/devices/key', cashier.bearer, { deviceId: t2.deviceId });
     const still = await call('GET', `/sync/pull?storeId=${store}&cursor=0&limit=5`, key2);
