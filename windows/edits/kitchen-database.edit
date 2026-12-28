@@ -1,0 +1,6 @@
+core/kitchen/KitchenDatabase.kt
+<<<<
+import androidx.room.migration.Migration
+====
+import com.restopos.windows.TillMigration as Migration
+>>>>

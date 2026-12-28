@@ -1,0 +1,17 @@
+feature/staff/StaffParts.kt
+<<<<
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Box(Modifier.fillMaxSize().background(Color(0xE6000000)), contentAlignment = Alignment.Center) {
+====
+    com.restopos.windows.TypedKeys { if (it != ".") press(it) }
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Box(Modifier.fillMaxSize().background(Color(0xE6000000)), contentAlignment = Alignment.Center) {
+>>>>
+<<<<
+    Column(modifier.background(Pos.Line), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+        listOf(listOf("7", "8", "9"), listOf("4", "5", "6"), listOf("1", "2", "3"), listOf("00", "0", "."), listOf("C", "back")).forEach { row ->
+====
+    com.restopos.windows.TypedKeys { press(it) }
+    Column(modifier.background(Pos.Line), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+        listOf(listOf("7", "8", "9"), listOf("4", "5", "6"), listOf("1", "2", "3"), listOf("00", "0", "."), listOf("C", "back")).forEach { row ->
+>>>>

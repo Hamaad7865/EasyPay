@@ -1,0 +1,23 @@
+core/network/dto/Dtos.kt
+<<<<
+    val name: String,
+    val code: String,
+    val appVersion: String? = null,
+)
+====
+    val name: String,
+    val code: String,
+    val appVersion: String? = null,
+    @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class) @kotlinx.serialization.EncodeDefault val platform: String = "windows",
+)
+>>>>
+<<<<
+    val appVersion: String? = null,
+    val mustBe: String? = null,
+)
+====
+    val appVersion: String? = null,
+    val mustBe: String? = null,
+    @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class) @kotlinx.serialization.EncodeDefault val platform: String = "windows",
+)
+>>>>

@@ -1,0 +1,23 @@
+feature/pay/Pay.kt
+<<<<
+    val intents = ArrayList<Intent>()
+    if (whatsapp) {
+        val digits = to?.filter { it.isDigit() }.orEmpty()
+        if (digits.length >= 7) intents += Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/$digits?text=" + Uri.encode(text))).setPackage("com.whatsapp")
+        intents += Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text).setPackage("com.whatsapp")
+    } else {
+        intents += Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:" + (to ?: ""))).putExtra(Intent.EXTRA_SUBJECT, subject).putExtra(Intent.EXTRA_TEXT, text)
+    }
+    for (i in intents) {
+        if (runCatching { context.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess) return null
+    }
+    return if (whatsapp) "WhatsApp is not on this tablet" else "There is no e-mail app on this tablet"
+====
+    // WhatsApp's own address opens its program where it is installed, and WhatsApp Web where it is not
+    val at = if (whatsapp) {
+        val digits = to?.filter { it.isDigit() }.orEmpty()
+        "https://wa.me/${if (digits.length >= 7) digits else ""}?text=" + Uri.encode(text)
+    } else "mailto:" + Uri.encode(to ?: "").replace("%40", "@") + "?subject=" + Uri.encode(subject) + "&body=" + Uri.encode(text.replace("\r\n", "\n").replace("\n", "\r\n"))
+    if (runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(at))) }.isSuccess) return null
+    return if (whatsapp) "This computer would not open WhatsApp" else "There is no e-mail program on this computer"
+>>>>

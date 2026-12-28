@@ -1,0 +1,8 @@
+core/network/ApiClient.kt
+<<<<
+        val till = res.body<com.restopos.core.network.dto.HealthResponse>().till ?: return null
+====
+        // the server names the Android till's own file here; only an installer for Windows is one to offer
+        val till = res.body<com.restopos.core.network.dto.HealthResponse>().till
+            ?.takeIf { t -> t.url.substringBefore('?').let { it.endsWith(".exe", true) || it.endsWith(".msi", true) } } ?: return null
+>>>>

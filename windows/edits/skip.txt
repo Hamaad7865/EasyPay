@@ -1,0 +1,19 @@
+# Files of the Android till that Windows has its own of (src/main/kotlin), or does without.
+app/MainActivity.kt
+app/RestoPosApp.kt
+app/di/AppModule.kt
+core/common/SecretStore.kt
+# read by nothing
+core/data/CatalogRepository.kt
+core/data/Backup.kt
+core/print/LabelPaint.kt
+core/sync/AppUpdater.kt
+feature/display/CableDisplay.kt
+# the MRA is not in the Windows till: src/main/kotlin/com/restopos/core/mra/NoMra.kt
+core/mra/MraBanner.kt
+# MraHttp stays: the types of its answers are used by the rules the receipts share, and nothing here calls it
+core/mra/MraIssuer.kt
+core/mra/MraLogin.kt
+core/mra/MraSender.kt
+core/mra/MraWorker.kt
+feature/settings/MraPage.kt

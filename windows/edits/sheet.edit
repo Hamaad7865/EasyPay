@@ -1,0 +1,16 @@
+core/ui/V2.kt
+<<<<
+        if (top) {
+            val window = (LocalView.current.parent as? DialogWindowProvider)?.window
+            androidx.compose.runtime.SideEffect { @Suppress("DEPRECATION") window?.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE) }
+        }
+====
+>>>>
+<<<<
+import androidx.compose.ui.platform.LocalView
+====
+>>>>
+<<<<
+import androidx.compose.ui.window.DialogWindowProvider
+====
+>>>>

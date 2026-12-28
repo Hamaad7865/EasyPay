@@ -1,0 +1,12 @@
+core/print/Printing.kt
+<<<<
+        val pick = if (forLabel != null) UsbPick.match(forLabel, list) else UsbPick.receipt(list, label)
+====
+        // receipts go to the printer chosen for them, or one that is plainly a receipt printer: never to the office's
+        val pick = if (forLabel != null) UsbPick.match(forLabel, list) else UsbPick.receipt(com.restopos.windows.WindowsPrinters.forReceipts(list) { it.name.orEmpty() }, label)
+>>>>
+<<<<
+"No USB printer is plugged into this tablet."
+====
+com.restopos.windows.WindowsPrinters.missing()
+>>>>

@@ -1,0 +1,3 @@
+# the MRA is not in the Windows till
+core/mra/MraBannerTest.kt
+# the Android till's migrations are run over an Android database stand-in; src/test has Windows's own

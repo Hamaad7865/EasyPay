@@ -1,0 +1,6 @@
+core/database/Migrations.kt
+<<<<
+import androidx.room.migration.Migration
+====
+import com.restopos.windows.TillMigration as Migration
+>>>>

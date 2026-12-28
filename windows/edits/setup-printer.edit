@@ -1,0 +1,7 @@
+feature/setup/PrinterStep.kt
+<<<<
+                T("The first time it prints, the tablet asks whether EasyPay may use it.", 13.sp, 500, V.Text3, lines = 2)
+====
+                T("The first time it prints, the tablet asks whether EasyPay may use it.", 13.sp, 500, V.Text3, lines = 2)
+                com.restopos.windows.ReceiptPrinterPicks()
+>>>>

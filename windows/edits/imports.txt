@@ -1,0 +1,9 @@
+# Names of Compose's own the Android till's source uses, and what stands for them here (every file):
+androidx.compose.foundation.verticalScroll|com.restopos.windows.verticalScroll
+androidx.compose.foundation.horizontalScroll|com.restopos.windows.horizontalScroll
+androidx.compose.foundation.lazy.LazyColumn|com.restopos.windows.LazyColumn
+androidx.compose.foundation.lazy.LazyRow|com.restopos.windows.LazyRow
+androidx.compose.foundation.lazy.grid.LazyVerticalGrid|com.restopos.windows.LazyVerticalGrid
+androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid|com.restopos.windows.LazyVerticalStaggeredGrid
+androidx.compose.ui.text.TextStyle|com.restopos.windows.TextStyle
+androidx.compose.ui.text.font.FontFamily|com.restopos.windows.FontFamily

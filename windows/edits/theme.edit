@@ -1,0 +1,6 @@
+core/ui/PosTheme.kt
+<<<<
+    MaterialTheme(colorScheme = scheme, content = content)
+====
+    MaterialTheme(colorScheme = scheme, typography = com.restopos.windows.Fonts.typography, content = content)
+>>>>

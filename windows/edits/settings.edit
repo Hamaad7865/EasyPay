@@ -1,0 +1,55 @@
+feature/settings/SettingsScreen.kt
+<<<<
+                            Page.Mra -> MraSettingsPage(vm.can("settings.device"), { then -> vm.guard("settings.device", "change the MRA login", then) })
+====
+                            Page.Mra -> {} // not in the Windows till: the menu does not list it
+>>>>
+<<<<
+ && (mra || it != Page.Mra) }.forEach { p ->
+====
+ && it != Page.Mra }.forEach { p ->
+>>>>
+<<<<
+        Figure("Tablet", "${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE}")
+====
+        Figure("Computer", System.getProperty("os.name"))
+>>>>
+<<<<
+        if (device == null) return "bluetooth"
+        val usb = runCatching {
+            context.getSystemService(android.hardware.usb.UsbManager::class.java)?.deviceList?.values
+                ?.any { it.vendorId == device.vendorId && it.productId == device.productId } == true
+        }.getOrDefault(false)
+        return when {
+            usb -> "usb"
+            Build.VERSION.SDK_INT >= 29 && !device.isExternal -> "built in"
+            else -> "bluetooth"
+        }
+====
+        return "usb" // Windows does not say which device a key came from; the page does not claim it either
+>>>>
+<<<<
+                        if (here) Tag("Connected", Pos.Ok, dot = true) else Tag("Not connected", Pos.Pink, dot = true)
+====
+                        Tag("Added", Pos.Ok, dot = true)
+>>>>
+<<<<
+                    Text("${s.joined} scanner", Modifier.padding(top = 2.dp), color = Pos.Text3, fontSize = 13.sp)
+====
+                    Text("USB or Bluetooth scanner", Modifier.padding(top = 2.dp), color = Pos.Text3, fontSize = 13.sp)
+>>>>
+<<<<
+Added here, the till knows which device it is. " +
+            if (shop) "What it reads then goes straight to the sale and is never typed into a box, and this page says whether it is connected."
+            else "This page then says whether it is connected, and shows what it reads.",
+====
+" +
+            if (shop) "Added here, what a scanner reads goes straight to the sale and is never typed into a box."
+            else "Added here, this page shows what it reads.",
+>>>>
+<<<<
+    // A Bluetooth printer: the tablet has to allow EasyPay to use Bluetooth,
+====
+    if (list.orEmpty().any { it.kind == "usb" }) com.restopos.windows.ReceiptPrinterPanel()
+    // A Bluetooth printer: the tablet has to allow EasyPay to use Bluetooth,
+>>>>

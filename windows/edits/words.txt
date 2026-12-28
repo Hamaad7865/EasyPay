@@ -1,0 +1,43 @@
+# path|words as they are|words here. A line with words listed here gets these and nothing else changed by itself.
+# where "tablet" is another device than this one
+core/display/DisplayWire.kt|Check the display tablet is on|Check the display is on
+core/kitchen/Parts.kt|Check that the kitchen tablet is on|Check that the kitchen screen is on
+core/kitchen/Parts.kt|'s tablet is too old for this till. Update EasyPay on the kitchen tablet.| is too old for this till. Update EasyPay there.
+core/kitchen/Parts.kt|the one its tablet shows|the one it shows
+feature/settings/BusinessPages.kt|A tablet that faces the customer and shows this till's sale. On that tablet, choose|A tablet or a computer that faces the customer and shows this till's sale. On it, choose
+feature/settings/SettingsScreen.kt|A second tablet can face the customer|A second tablet or computer can face the customer
+feature/settings/SettingsScreen.kt|and a message. On that tablet, install EasyPay|and a message. On it, install EasyPay
+feature/settings/SettingsScreen.kt|a tablet that works on its own adds it here|a till that works on its own adds it here
+feature/settings/SettingsScreen.kt|check the display tablet is on|check the display is on
+feature/settings/SettingsScreen.kt|from this tablet's photos|from this computer's pictures
+feature/settings/SettingsScreen.kt|A screen joined to this tablet by a cable|A screen joined to this computer by a cable
+feature/settings/SettingsScreen.kt|A small pole display of 2 lines on this tablet's USB|A small pole display of 2 lines on this computer's USB
+feature/settings/SettingsScreen.kt|A kitchen screen on another tablet|A kitchen screen on another device
+feature/settings/SettingsScreen.kt|A tablet in the kitchen can show the orders as they are sent. On that tablet, install EasyPay|A tablet or a computer in the kitchen can show the orders as they are sent. On it, install EasyPay
+feature/settings/SettingsScreen.kt|check the kitchen tablet is on|check the kitchen screen is on
+feature/settings/SettingsScreen.kt|keep the kitchen tablet's address the same|keep the kitchen screen's address the same
+feature/display/DisplayMode.kt|A tablet that works on its own adds it itself|A till that works on its own adds it itself
+# what Windows does another way
+core/data/PrinterForm.kt|that the printer is switched on, and that the tablet was allowed to use it.|that the printer is switched on, and that Windows lists it under Printers & scanners.
+core/data/PrinterForm.kt|and paired with it in the tablet's Bluetooth settings.|and paired with it in Windows' Bluetooth settings.
+core/data/PrinterForm.kt|near the tablet|near the computer
+core/data/PrinterForm.kt|Pick the printer among the devices paired with this tablet|Pick the printer among the devices paired with this computer
+feature/setup/PrinterStep.kt|The first time it prints, the tablet asks whether EasyPay may use it.|Any receipt printer Windows lists under Printers & scanners will do.
+feature/setup/PrinterStep.kt|with this tablet yet. Pair the printer in the tablet's Bluetooth settings|with this computer yet. Pair the printer in Windows' Bluetooth settings
+feature/retail/LabelPrinter.kt|The first time it prints, the tablet asks whether EasyPay may use it.|If it is not listed, add it in Windows first, under Printers & scanners.
+feature/retail/LabelPrinter.kt|with this tablet yet. Pair the printer in the tablet's Bluetooth settings|with this computer yet. Pair the printer in Windows' Bluetooth settings
+feature/settings/BusinessPages.kt|As the tablet lists it|As Windows lists it
+feature/settings/SettingsScreen.kt|This tablet would not open its Bluetooth settings. Open them from the tablet's own Settings.|Windows would not open its Bluetooth settings. Open them from Windows' own Settings.
+feature/settings/SettingsScreen.kt|pair it again in the tablet's Bluetooth settings.|pair it again in Windows' Bluetooth settings.
+feature/settings/SettingsScreen.kt|USB: plug its cable into the tablet. Bluetooth: pair it in the tablet's Bluetooth settings, then come back here.|USB: plug its cable into the computer. Bluetooth: pair it in Windows' Bluetooth settings, then come back here.
+feature/settings/SettingsScreen.kt|Pair the printer in the tablet's Bluetooth settings.|Pair the printer in Windows' Bluetooth settings.
+feature/settings/SettingsScreen.kt|Plug the scanner into the tablet, or pair it in the tablet's Bluetooth settings|Plug the scanner into the computer, or pair it in Windows' Bluetooth settings
+feature/settings/SettingsScreen.kt|The page says whether each scanner is connected, and a barcode scanned there shows what it read.|A barcode scanned there shows what it read.
+feature/main/MainShell.kt|The first time, the tablet asks to let EasyPay install updates.|If Windows asks whether EasyPay may make changes, answer Yes.
+feature/main/MainShell.kt|This tablet would not open its installer|Windows would not open the installer
+feature/kds/KitchenMode.kt|This tablet would not open its installer|Windows would not open the installer
+feature/display/DisplayMode.kt|This tablet would not open its installer|Windows would not open the installer
+feature/main/MainShell.kt|set the date and time in the tablet's own settings (automatic date and time).|set the date and time in Windows' own settings (set the time automatically).
+feature/main/MainShell.kt|This tablet's clock is|This computer's clock is
+feature/main/MainShell.kt|carry the tablet's time|carry the computer's time
+feature/stock/Counts.kt|"On this tablet"|"On this computer"
