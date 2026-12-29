@@ -132,7 +132,7 @@ class DocBuilder @Inject constructor(
     suspend fun print(doc: ReceiptDoc, openDrawer: Boolean = false): Result<Unit> = runCatching {
         val p = printing.receiptPrinter() ?: throw PrintError(if (Journey.alone) "No receipt printer is set up. Add one in Settings, under This till, Set-up, Printer." else "No receipt printer is set up. Add one in the back office, under Printers.")
         val s = printing.settings()
-        val what = when (doc.kind) { "bill" -> "Bill, ${doc.order}"; "refund" -> "Refund ${doc.number}"; else -> "Receipt ${doc.number}" + (doc.share?.let { ", share $it" } ?: "") }
+        val what = when (doc.kind) { "bill" -> "Bill, ${doc.order}"; "refund" -> "Refund ${doc.number}"; "master" -> "Master receipt, ${doc.order}"; else -> "Receipt ${doc.number}" + (doc.share?.let { ", share $it" } ?: "") }
         val shop = printing.shop()
         // laid out by the business's design from the back office, EasyPay's when it has none
         val design = Papers.receipt(s.papers, shop.bars)

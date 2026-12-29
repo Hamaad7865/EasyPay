@@ -110,7 +110,7 @@ sealed interface Fiscal {
 
 @Serializable
 data class ReceiptDoc(
-    val kind: String = "receipt", // receipt | bill | refund
+    val kind: String = "receipt", // receipt | bill | refund | master (MasterReceipt)
     val number: String = "",
     val time: Long = 0,
     val order: String = "",
@@ -134,6 +134,8 @@ data class ReceiptDoc(
     // share this is, of how many. Its payments then hold that guest's alone.
     val share: Int? = null,
     val shares: Int? = null,
+    // Set only on a master receipt: how many receipts it adds up.
+    val parts: Int? = null,
     // Said on the paper when a receipt is printed again from the list, never
     // kept with the receipt: that this paper is a copy, and how much of the
     // sale has been refunded since (all of it, or part). A copy that looks
