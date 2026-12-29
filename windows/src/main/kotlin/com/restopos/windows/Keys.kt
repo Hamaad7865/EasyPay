@@ -74,6 +74,7 @@ object Keys {
     fun take(e: KeyEvent): Boolean {
         if (replaying) return false
         if (e.id == KeyEvent.KEY_PRESSED) used()
+        if (Zoom.key(e)) return true
         val typed = e.id == KeyEvent.KEY_TYPED && writes(e) && code(e) >= 32 && code(e) != 127
         val ending = e.id == KeyEvent.KEY_PRESSED && ends(e)
 

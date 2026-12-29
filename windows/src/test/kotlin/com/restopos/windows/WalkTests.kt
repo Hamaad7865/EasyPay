@@ -78,6 +78,54 @@ class SizesTest {
     @Test fun large() = at(1920, 1032, false)
     @Test fun smallest() = at(944, 561, true)
 }
+// The till fits itself to the window: the shapes of screen a shop may have, through a sale to its payment.
+object Shape {
+    fun at(w: Int, h: Int, restaurant: Boolean) = Hand.at(Walk.till("shape$w", restaurant), "shape-${w}x$h", w, h) {
+        shot("start"); openTheDay()
+        if (restaurant) tap("Quick sale") else wait(300)
+        shot("sell"); tap("Ceramic mug, Blue".takeIf { !restaurant } ?: "Cotton scarf, Red"); shot("line")
+        tap("Pay"); wait(600); shot("pay")
+        // a message of the test before this one may lie over the button for a moment
+        repeat(40) { if (all().any { "went to no printer" in it }) wait(250) }
+        tap("Exact"); tap("Charge", part = true); until("Payment complete"); shot("done")
+    }
+}
+class ShapesWideTest {
+    @Test fun laptop() = Shape.at(1366, 700, true)
+    @Test fun laptopShop() = Shape.at(1367, 700, false)
+    @Test fun ultrawide() = Shape.at(2560, 1040, true)
+    @Test fun ultrawideShop() = Shape.at(2561, 1040, false)
+    @Test fun tiny() = Shape.at(800, 560, true)
+    @Test fun tinyShop() = Shape.at(801, 560, false)
+}
+class ShapesLargeTest {
+    @Test fun fullHdShop() = Shape.at(1920, 1032, false)
+    @Test fun square() = Shape.at(1280, 1000, true)
+    @Test fun squareShop() = Shape.at(1281, 1000, false)
+    @Test fun fourK() = Shape.at(3840, 2100, true)
+    @Test fun fourKShop() = Shape.at(3841, 2100, false)
+}
+class ShapesUprightTest {
+    @Test fun sizes() {
+        fun ok(w: Int, h: Int) { val k = fit(w.toFloat(), h.toFloat()); assertTrue("$w x $h leaves ${w / k} x ${h / k}", w / k >= 1066 && h / k >= 599) }
+        listOf(1280 to 720, 1366 to 700, 1024 to 768, 1920 to 1032, 1920 to 1152, 3840 to 2100, 3440 to 1400, 1080 to 1880, 1200 to 1880, 960 to 1040, 768 to 1366, 800 to 600, 656 to 480).forEach { (w, h) -> ok(w, h) }
+        // the owner's laptop: a quarter smaller than on a tablet; and whatever is chosen, the screens keep their room
+        assertTrue(fit(1280f, 760f) == 0.9f)
+        Zoom.steps.forEach { z -> val k = fit(1280f, 760f, z / 100f); assertTrue("$z%", 1280 / k >= 1066 && 760 / k >= 599) }
+    }
+    @Test fun chosen() = try {
+        Hand.at(Walk.till("zoom", true), "zoom", 1280, 760) {
+            openTheDay(); tap("Quick sale"); tap("Cotton scarf, Red"); shot("usual")
+            menu("Settings"); seek("Display", 150f, 500f); tap("Display"); wait(400); shot("display"); tap("+"); until("110%"); shot("larger"); tap("−"); tap("−"); until("90%"); shot("smaller")
+        }
+        fun key(id: Int, code: Int, c: Char) = Zoom.key(java.awt.event.KeyEvent(java.awt.Label(), id, 0, java.awt.event.InputEvent.CTRL_DOWN_MASK, code, c))
+        assertTrue(key(401, java.awt.event.KeyEvent.VK_ADD, '+') && Zoom.percent == 100 && !key(401, java.awt.event.KeyEvent.VK_V, 'v'))
+    } finally { Zoom.set(100) }
+    @Test fun upright() = Shape.at(1080, 1880, true)
+    @Test fun uprightShop() = Shape.at(1081, 1880, false)
+    @Test fun half() = Shape.at(960, 1040, true)
+    @Test fun halfShop() = Shape.at(961, 1040, false)
+}
 class CustomerScreenTest {
     @Test fun cable() {
         val c = Walk.till("cable", false)

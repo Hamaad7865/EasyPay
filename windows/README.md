@@ -41,3 +41,6 @@ JDK 17. The endpoints come from `android/local.properties`, as for the Android t
     ./gradlew packageMsi -Prelease      # the installer, in build/compose/binaries/main/msi
 
 The walks draw the till into memory, tap it and photograph it into `build/shots`; nothing shows on the screen.
+
+It is drawn smaller than on a tablet, and to fit the window (`fit` in `TillScreen.kt`; Settings, Display or Ctrl and + or - change it): small laptops, square, upright, ultrawide and 4K
+screens, and half a screen. `ShapesWideTest`, `ShapesLargeTest` and `ShapesUprightTest` ring up a sale on each.

@@ -1,0 +1,11 @@
+feature/pay/Pay.kt
+<<<<
+            val short = PayFit.short(maxHeight.value)
+====
+            // The rows a shop may have above the keypad (a second row of payment types, Credit note, On account and
+            // points) take their room from it. On a wide monitor the side is a little taller than "short", and
+            // with those rows the quick amounts had no room left at all.
+            val above = (if (ui.methods.size > 5) 76 else 0) + (if (ui.noteType != null && ui.exchangeOf == null && ui.check == null) 66 else 0) +
+                (if ((ui.account != null && ui.exchangeOf == null && ui.check == null) || ui.points != null) 66 else 0)
+            val short = PayFit.short(maxHeight.value - above)
+>>>>

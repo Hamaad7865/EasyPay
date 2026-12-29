@@ -125,6 +125,8 @@ compose.desktop {
         mainClass = "com.restopos.app.WindowsMainKt"
         jvmArgs += listOf("-Xmx1024m", "-Dfile.encoding=UTF-8")
         nativeDistributions {
+            // -Pout=folder: built beside a till that is open, whose files cannot be written over
+            (findProperty("out") as String?)?.let { outputBaseDir.set(layout.projectDirectory.dir(it)) }
             targetFormats(TargetFormat.Msi, TargetFormat.Exe)
             packageName = "EasyPay Till"
             packageVersion = tillVersion.let { if (it.startsWith("0.")) "1." + it.removePrefix("0.") else it }

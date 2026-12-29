@@ -67,7 +67,7 @@ fun main() {
             onKeyEvent = { e -> Keys.left(e) { full() } },
         ) {
             DisposableEffect(Unit) {
-                window.minimumSize = Dimension(960, 600)
+                window.minimumSize = Dimension(656, 480)
                 Pick.over = window
                 val front = object : WindowAdapter() { override fun windowActivated(e: WindowEvent) = AtTheTill.used(context) }
                 window.addWindowListener(front)

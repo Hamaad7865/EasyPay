@@ -53,3 +53,9 @@ Added here, the till knows which device it is. " +
     if (list.orEmpty().any { it.kind == "usb" }) com.restopos.windows.ReceiptPrinterPanel()
     // A Bluetooth printer: the tablet has to allow EasyPay to use Bluetooth,
 >>>>
+<<<<
+    // only the restaurant's order screen can be turned round: a shop's sell screen has one layout, so a shop is not offered the switch
+====
+    com.restopos.windows.SizePanel()
+    // only the restaurant's order screen can be turned round: a shop's sell screen has one layout, so a shop is not offered the switch
+>>>>

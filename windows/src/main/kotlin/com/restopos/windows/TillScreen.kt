@@ -52,13 +52,26 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-// The Android till's own drawing size for the window it is in (ScreenFit):
-// the same layout on a 15-inch till, a laptop and a large monitor. Dialogs
-// are drawn at the size of the screen that opens them, so they follow.
+// How large the till is drawn in a window of this many dp. The screens are the Android till's; the size is
+// Windows' own. A tablet is read from across a counter and is drawn at 1.2 at the least (ScreenFit); a computer
+// is sat at, and at that size the owner found it "too zoomed in". So here it is laid out for 1440 x 810, not
+// 1280 x 720, and drawn at 0.9 at the least, which on his laptop is a quarter smaller than on a tablet.
+//
+// Whatever the size, the screens keep the room they need (1067 x 600, ScreenFit): a small window, an upright
+// monitor or half a screen draws them smaller for that. And a person can choose: Settings, Display, or Ctrl and
+// + or -. `zoom` is that choice, 1 when nobody made one.
+internal fun fit(width: Float, height: Float, zoom: Float = 1f): Float {
+    val most = minOf(width / (ScreenFit.WIDTH / ScreenFit.LEAST), height / (ScreenFit.HEIGHT / ScreenFit.LEAST))
+    val usual = maxOf(minOf(width / 1440f, height / 810f), 0.9f)
+    return minOf(usual * zoom, most).coerceIn(0.5f, 4f)
+}
+
+// It follows the window as that is resized, moved to another monitor or turned. Dialogs are drawn at the size
+// of the screen that opens them, so they follow too.
 @Composable
 fun Fitted(context: Context, content: @Composable () -> Unit) = BoxWithConstraints(Modifier.fillMaxSize()) {
     val base = LocalDensity.current.density
-    val scale = ScreenFit.scale(maxWidth.value, maxHeight.value)
+    val scale = fit(maxWidth.value, maxHeight.value, Zoom.percent / 100f)
     CompositionLocalProvider(
         LocalDensity provides Density(base * scale, 1f),
         LocalContext provides context,
