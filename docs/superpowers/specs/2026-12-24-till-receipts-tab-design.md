@@ -33,6 +33,11 @@ or charges only the difference."
 - Filters: All, Takeaway (deliveries too), Quick sale, Table, Refunded or
   cancelled.
 - No limit on how many the day shows.
+- An order paid in several bills is one row with its total and "4 bills"; a tap
+  opens it to them, each with its own number, total and status. (The owner,
+  2026-12-29: "What if theres 2 table 8 orders wont it create confusion".)
+- Two orders at one table in a day say "1st order at this table", "2nd order at
+  this table". A table with one order says nothing.
 
 ## The chosen order
 

@@ -60,6 +60,23 @@ object ReceiptDay {
         else -> Kind.Quick
     }
 
+    // Which order of the day each was at its table, by when it was first paid.
+    // paid: table, order, when, for every receipt. A table with one order only
+    // is left out: there is nothing to tell it from.
+    fun visits(paid: List<Triple<String, String, Long>>): Map<String, Int> =
+        paid.groupBy { it.first }.values.flatMap { at ->
+            val orders = at.groupBy { it.second }.mapValues { (_, l) -> l.minOf { it.third } }.toList().sortedBy { it.second }
+            if (orders.size < 2) emptyList() else orders.mapIndexed { i, (order, _) -> order to i + 1 }
+        }.toMap()
+
+    fun nth(n: Int): String = n.toString() + when {
+        n % 100 in 11..13 -> "th"
+        n % 10 == 1 -> "st"
+        n % 10 == 2 -> "nd"
+        n % 10 == 3 -> "rd"
+        else -> "th"
+    }
+
     private val CODE = Regex("([A-Za-z])-?(\\d+)")
 
     // Whether a receipt is what was typed. A number is a customer's or a

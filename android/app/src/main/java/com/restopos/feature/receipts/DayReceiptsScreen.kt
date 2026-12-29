@@ -34,6 +34,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
@@ -90,6 +91,11 @@ fun DayReceiptsScreen(vm: DayReceiptsViewModel, papers: ReceiptsViewModel, onOrd
     // receipt starts the list at its top (it would keep the row it was on).
     val list = rememberLazyListState()
     LaunchedEffect(rows.firstOrNull()?.id, rows.size) { list.scrollToItem(0) }
+    // The orders paid in several bills that are opened to them. The one the
+    // panel shows a bill of opens by itself, so it is seen whose bill it is.
+    val groups = remember(rows) { DayGroup.of(rows) }
+    var unfolded by remember { mutableStateOf(setOf<String>()) }
+    LaunchedEffect(open?.row?.ticketId) { open?.row?.let { if (it.bills > 1) unfolded = unfolded + it.ticketId } }
 
     Row(Modifier.fillMaxSize().padding(14.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
         Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -141,7 +147,20 @@ fun DayReceiptsScreen(vm: DayReceiptsViewModel, papers: ReceiptsViewModel, onOrd
                         )
                     }
                 } else LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list) {
-                    items(rows, key = { it.id }) { r -> Line(r, r.id == open?.row?.id, vm.time(r.time)) { vm.choose(r.id) } }
+                    groups.forEach { g ->
+                        val one = g.rows.singleOrNull()
+                        if (one != null) item(key = one.id) { Line(one, one.id == open?.row?.id, vm.time(one.time)) { vm.choose(one.id) } }
+                        else {
+                            val shown = g.ticketId in unfolded
+                            item(key = "order-" + g.ticketId) {
+                                GroupLine(g, shown, !shown && open?.row?.ticketId == g.ticketId, vm.time(g.rows.first().time)) {
+                                    if (shown) unfolded = unfolded - g.ticketId
+                                    else { unfolded = unfolded + g.ticketId; if (open?.row?.ticketId != g.ticketId) vm.choose(g.rows.first().id) }
+                                }
+                            }
+                            if (shown) items(g.rows.sortedBy { it.bill }, key = { it.id }) { r -> BillLine(r, r.id == open?.row?.id, vm.time(r.time)) { vm.choose(r.id) } }
+                        }
+                    }
                 }
                 Row(Modifier.fillMaxWidth().background(V.PanelFoot).padding(horizontal = 18.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                     val some = rows.size < ui.rows.size
@@ -204,10 +223,63 @@ private fun Line(r: DayRow, on: Boolean, time: String, onClick: () -> Unit) {
         T(r.no ?: "–", 21.sp, 800, if (r.no == null) V.Text3 else if (gone) V.Text2 else V.Text, Modifier.width(64.dp))
         Column(Modifier.weight(1f).padding(end = 8.dp)) {
             T(r.order, 15.sp, 700, if (gone) V.Text2 else V.Text)
-            (r.customer ?: r.waiter)?.takeIf { it != r.order }?.let { T(it, 12.sp, 500, V.Text3) }
+            // one bill of several, alone here because the search or the filter left out the others
+            says(r, if (r.bills > 1) "bill ${r.bill} of ${r.bills}" else null)?.let { T(it, 12.sp, 500, V.Text3) }
         }
         T(time, 15.sp, 600, V.Text2, Modifier.width(60.dp))
         T(Money.format(r.total), 15.sp, 800, if (gone) V.Text2 else V.Text, Modifier.width(112.dp), align = TextAlign.End, strike = gone)
+        Box(Modifier.width(132.dp).padding(start = 18.dp)) { StatusChip(r.status) }
+    }
+    Box(Modifier.fillMaxWidth().height(1.dp).background(V.RowLine))
+}
+
+// what is said under an order's name: which order at its table, whose it was, its bills
+private fun says(r: DayRow, bills: String?): String? =
+    listOfNotNull(r.visitSays, (r.customer ?: r.waiter)?.takeIf { it != r.order }, bills).joinToString(" · ").ifEmpty { null }
+
+// An order paid in several bills: what they come to together. A tap opens it to them.
+@Composable
+private fun GroupLine(g: DayGroup, shown: Boolean, on: Boolean, time: String, onClick: () -> Unit) {
+    val r = g.rows.first()
+    val gone = g.status == ReceiptDay.Status.Cancelled
+    Row(
+        Modifier.fillMaxWidth().height(58.dp).background(if (on) V.RowOn else Color.Transparent).clickable(onClick = onClick).padding(horizontal = 18.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        T(r.no ?: "–", 21.sp, 800, if (r.no == null) V.Text3 else if (gone) V.Text2 else V.Text, Modifier.width(64.dp))
+        Row(Modifier.weight(1f).padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(Modifier.weight(1f, fill = false)) {
+                T(r.order, 15.sp, 700, if (gone) V.Text2 else V.Text)
+                says(r, null)?.let { T(it, 12.sp, 500, V.Text3) }
+            }
+            Row(
+                Modifier.clip(RoundedCornerShape(9.dp)).background(V.Key).padding(start = 10.dp, end = 6.dp, top = 5.dp, bottom = 5.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+                T(if (g.some) "${g.rows.size} of ${r.bills} bills" else "${g.rows.size} bills", 13.sp, 700, V.Text2)
+                VIcon(VI.Chevron, 15.dp, V.Text2, modifier = Modifier.rotate(if (shown) -90f else 90f))
+            }
+        }
+        T(time, 15.sp, 600, V.Text2, Modifier.width(60.dp))
+        T(Money.format(g.total), 15.sp, 800, if (gone) V.Text2 else V.Text, Modifier.width(112.dp), align = TextAlign.End, strike = gone)
+        Box(Modifier.width(132.dp).padding(start = 18.dp)) { StatusChip(g.status) }
+    }
+    if (!shown) Box(Modifier.fillMaxWidth().height(1.dp).background(V.RowLine))
+}
+
+// One of an order's bills, under it.
+@Composable
+private fun BillLine(r: DayRow, on: Boolean, time: String, onClick: () -> Unit) {
+    val gone = r.status == ReceiptDay.Status.Cancelled
+    Row(
+        Modifier.fillMaxWidth().height(48.dp).background(if (on) V.RowOn else V.Well).clickable(onClick = onClick).padding(horizontal = 18.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Spacer(Modifier.width(64.dp))
+        T("Bill ${r.bill} of ${r.bills}", 14.sp, 700, if (gone) V.Text2 else V.Text)
+        T(r.number, 12.sp, 500, V.Text3, Modifier.weight(1f).padding(start = 10.dp, end = 8.dp))
+        T(time, 14.sp, 600, V.Text2, Modifier.width(60.dp))
+        T(Money.format(r.total), 14.sp, 700, if (gone) V.Text2 else V.Text, Modifier.width(112.dp), align = TextAlign.End, strike = gone)
         Box(Modifier.width(132.dp).padding(start = 18.dp)) { StatusChip(r.status) }
     }
     Box(Modifier.fillMaxWidth().height(1.dp).background(V.RowLine))
@@ -224,7 +296,7 @@ private fun ColumnScope.Panel(o: DayOpen, vm: DayReceiptsViewModel, onView: () -
             T(r.no?.let { "Customer no. $it" } ?: r.order, 21.sp, 800, modifier = Modifier.weight(1f), spacing = (-0.3).sp)
             StatusChip(r.status)
         }
-        T(listOfNotNull(r.order.takeIf { r.no != null }, vm.time(r.time), r.waiter, paidBy.ifBlank { null }).joinToString(" · "), 13.sp, 600, V.Text2, lines = 2)
+        T(listOfNotNull(r.order.takeIf { r.no != null }, r.visitSays, vm.time(r.time), r.waiter, paidBy.ifBlank { null }).joinToString(" · "), 13.sp, 600, V.Text2, lines = 2)
         T(r.number + if (o.bills > 1) " · bill ${o.bill} of ${o.bills} of this order" else "", 12.sp, 500, V.Text3)
     }
     Box(Modifier.fillMaxWidth().height(1.dp).background(V.RowLine))

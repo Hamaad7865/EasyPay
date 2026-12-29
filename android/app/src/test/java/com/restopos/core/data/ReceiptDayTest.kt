@@ -226,4 +226,29 @@ class ReceiptDayTest {
         assertEquals(1 to 200L, info.less(2000)!!.let { it.units to it.amount })
         assertNull(info.less(3000))
     }
+
+    // ---- an order paid in several bills, and two orders at one table ----
+
+    private fun row(id: String, order: String, total: Long, bill: Int = 1, bills: Int = 1, status: ReceiptDay.Status = ReceiptDay.Status.Paid) =
+        com.restopos.feature.receipts.DayRow(id, order, "T1-$id", 0, total, null, "Table 8", "8", ReceiptDay.Kind.Table, 0, status, null, null, bill, bills)
+
+    @Test fun `a split check is one line with its bills, and another order at the table is its own`() {
+        val g = com.restopos.feature.receipts.DayGroup.of(listOf(row("5", "b", 900), row("4", "a", 1370, 3, 3), row("3", "a", 580, 2, 3), row("2", "a", 590, 1, 3)))
+        assertEquals(listOf(listOf("5"), listOf("4", "3", "2")), g.map { l -> l.rows.map { it.id } })
+        assertEquals(2540L, g[1].total)
+        assertEquals(ReceiptDay.Status.Paid, g[1].status)
+        assertEquals(false, g[1].some)
+    }
+
+    @Test fun `one bill cancelled leaves the order part refunded, all of them cancel it`() {
+        fun of(vararg s: ReceiptDay.Status) = com.restopos.feature.receipts.DayGroup(s.mapIndexed { i, x -> row("$i", "a", 100, i + 1, s.size, x) }).status
+        assertEquals(ReceiptDay.Status.Part, of(ReceiptDay.Status.Paid, ReceiptDay.Status.Cancelled))
+        assertEquals(ReceiptDay.Status.Cancelled, of(ReceiptDay.Status.Cancelled, ReceiptDay.Status.Cancelled))
+    }
+
+    @Test fun `orders at one table are counted by when they were first paid`() {
+        val paid = listOf(Triple("t8", "late", 900L), Triple("t8", "early", 500L), Triple("t8", "early", 950L), Triple("t9", "only", 600L), Triple("t9", "only", 610L))
+        assertEquals(mapOf("early" to 1, "late" to 2), ReceiptDay.visits(paid))
+        assertEquals(listOf("1st", "2nd", "3rd", "4th", "11th", "12th", "21st", "22nd"), listOf(1, 2, 3, 4, 11, 12, 21, 22).map { ReceiptDay.nth(it) })
+    }
 }

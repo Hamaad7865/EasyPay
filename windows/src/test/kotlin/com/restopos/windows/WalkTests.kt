@@ -8,6 +8,7 @@ import com.restopos.windows.Walk.menu
 import com.restopos.windows.Walk.openTheDay
 import com.restopos.windows.Walk.settings
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -151,6 +152,23 @@ class MorePagesTest {
         tap("Takeaway"); tap("New takeaway"); wait(500); shot("takeaway"); back()
         tap("Tables"); tap("1"); tap("2", first = false); wait(500); shot("order")
         tap("Ceramic mug, Blue".let { "Cotton scarf, Red" }); tap("Denim jacket, M"); tap("Split"); wait(600); shot("split")
+    }
+    // Table 1 pays its check in two, then has another order: one line that opens to its bills, and one of its own
+    @Test fun splitReceipts() = Hand.at(Walk.till("bills", true), "split-receipts", 1280, 760) {
+        fun quiet() { repeat(40) { if (all().any { "went to no printer" in it }) wait(250) } }
+        fun pay() { wait(600); quiet(); tap("Exact"); tap("Charge", part = true) }
+        fun check(n: Int) { val at = placeOf("Pay") { it.y > 300f && it.x > (n - 1) * 340f && it.x < n * 340f } ?: lost("check $n cannot be paid"); click(at.x, at.y); pay() }
+        fun seat() { tap("Tables"); wait(500); tap("1"); tap("2", first = false); wait(500) }
+        openTheDay(); seat()
+        tap("Cotton scarf, Red"); tap("Denim jacket, M"); tap("Split"); wait(600)
+        tap("Denim jacket, M"); tap("Check 2"); wait(400)
+        check(2); until("Nothing on this check yet"); wait(600); check(1); until("Payment complete"); tap("Done", part = true); wait(800)
+        seat(); tap("Denim jacket, M"); wait(500); shot("second-order")
+        tap("Pay"); pay(); until("Payment complete"); tap("Done", part = true); wait(600); quiet()
+        tap("Receipts", first = true); wait(700); shot("receipts")
+        tap("2 bills"); wait(500); shot("opened")
+        until("Bill 1 of 2"); until("Bill 2 of 2"); assertTrue(all().toString(), all().any { it.startsWith("1st order at this table") } && all().any { it.startsWith("2nd order at this table") } && "Rs 3,540.00" in all())
+        tap("2 bills"); wait(500); assertFalse("still open", "Bill 1 of 2" in all())
     }
     @Test fun refund() { val paper = Paper(); Hand.at(Walk.till("refund", true, paper), "refund") {
         openTheDay(); tap("Quick sale"); tap("Cotton scarf, Red"); tap("Pay"); wait(600); tap("Exact"); tap("Charge", part = true); until("Payment complete"); shot("done"); tap("Next sale")

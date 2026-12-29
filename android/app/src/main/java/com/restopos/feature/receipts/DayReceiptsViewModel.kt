@@ -46,9 +46,34 @@ data class DayRow(
     val id: String, val ticketId: String, val number: String, val time: Long, val total: Long,
     val orderNo: String?, val order: String, val table: String?, val kind: ReceiptDay.Kind,
     val back: Long, val status: ReceiptDay.Status, val waiter: String?, val customer: String?,
+    val bill: Int = 1, val bills: Int = 1, // which bill of its order, of how many: a split check, or a bill paid in turns
+    val visit: Int = 0, // which order of the day at its table; 0 where the table had only this one
 ) {
     // "05", as the customer is called; null for a table's
     val no: String? get() = if (table != null) null else CustomerNumber.digits(orderNo)
+
+    // A table has no customer number, so two orders at Table 8 in a day are told apart by this.
+    val visitSays: String? get() = if (visit == 0) null else ReceiptDay.nth(visit) + " order at this table"
+}
+
+// An order in the list with the bills it was paid in, the newest first. An
+// order paid in several is one line that opens to its bills: four lines all
+// saying Table 8 could be one table's split check or four tables' orders.
+data class DayGroup(val rows: List<DayRow>) {
+    val ticketId: String get() = rows.first().ticketId
+    val total: Long get() = rows.sumOf { it.total }
+    val status: ReceiptDay.Status get() = when {
+        rows.all { it.status == ReceiptDay.Status.Paid } -> ReceiptDay.Status.Paid
+        rows.all { it.status == ReceiptDay.Status.Cancelled } -> ReceiptDay.Status.Cancelled
+        else -> ReceiptDay.Status.Part
+    }
+    // some of its bills are not in the list: the search or the filter left them out
+    val some: Boolean get() = rows.size < rows.first().bills
+
+    companion object {
+        // in the order the list has them, each order where its first line is
+        fun of(rows: List<DayRow>): List<DayGroup> = rows.groupBy { it.ticketId }.values.map { DayGroup(it) }
+    }
 }
 
 data class DayUi(
@@ -121,7 +146,7 @@ class DayReceiptsViewModel @Inject constructor(
                     ReceiptDay.sees(false, me?.employee?.id, me?.employee?.name, it.opened_by, docs.decode(it.receipt.doc)?.cashier)
                 }
                 DayUi(
-                    loaded = true, back = d.back, label = label(d, all), oldest = d.back >= d.closes.size, rows = rows(d.store, mine),
+                    loaded = true, back = d.back, label = label(d, all), oldest = d.back >= d.closes.size, rows = rows(d.store, mine, all),
                     money = everyone && staff.can("payments.view"), sales = all.sumOf { it.receipt.total }, given = given, own = !everyone,
                 )
             }
@@ -213,7 +238,11 @@ class DayReceiptsViewModel @Inject constructor(
         return if (first < ReceiptDay.dateOf(d.at)) "Since ${say(first)}" else "Today"
     }
 
-    private suspend fun rows(store: String, all: List<DayReceipt>): List<DayRow> {
+    // whole: every receipt of the day, also the ones this person does not see: a bill is 2 of 4 and an order
+    // the second at its table whoever looks.
+    private suspend fun rows(store: String, all: List<DayReceipt>, whole: List<DayReceipt>): List<DayRow> {
+        val bills = whole.groupBy { it.receipt.ticket_id }.filterValues { it.size > 1 }.mapValues { db.receipts().billsOf(it.key) }
+        val visits = ReceiptDay.visits(whole.mapNotNull { d -> d.table_id?.let { Triple(it, d.receipt.ticket_id, d.receipt.device_time) } })
         val tables = db.tables().tablesNow(store).associateBy { it.id }
         val dining = HashMap<String, com.restopos.core.database.DiningOptionEntity?>()
         val staffNames = HashMap<String, String?>()
@@ -239,6 +268,8 @@ class DayReceiptsViewModel @Inject constructor(
                 table = table, kind = kind, back = d.back, status = ReceiptDay.status(r.total, d.back, d.refunds),
                 waiter = d.opened_by?.let { id -> staffNames.getOrPut(id) { db.staff().employee(id)?.name } },
                 customer = d.order_customer?.let { id -> customers.getOrPut(id) { db.customers().customer(id)?.name } },
+                bill = bills[r.ticket_id]?.let { it.indexOf(r.id) + 1 } ?: 1, bills = bills[r.ticket_id]?.size ?: 1,
+                visit = visits[r.ticket_id] ?: 0,
             )
         }
     }
