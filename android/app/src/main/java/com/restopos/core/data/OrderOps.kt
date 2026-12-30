@@ -13,6 +13,7 @@ import com.restopos.core.database.TillDatabase
 import com.restopos.core.database.TillLogEntity
 import com.restopos.core.print.DocPayment
 import com.restopos.core.print.Docs
+import com.restopos.core.print.EscPos
 import com.restopos.core.print.PrintError
 import com.restopos.core.print.Printing
 import com.restopos.core.print.ReceiptDoc
@@ -182,8 +183,57 @@ class OrderOps @Inject constructor(
     // perGuest: the bill was split evenly between guests, and each of them
     // gets a copy of the receipt that says their share and the tax in it. It
     // is still one receipt, with one number.
-    fun afterPay(r: ReceiptEntity, perGuest: Boolean = false, openDrawer: Boolean = false) {
-        printing.scope.launch { runCatching { paid(r, perGuest, openDrawer) } }
+    // print: false when the cashier is being asked whether this part of a split
+    // check gets a receipt (afterAsk): all but the paper happens at once.
+    // masterOf: the order, when this was the last of several payments on it.
+    fun afterPay(r: ReceiptEntity, perGuest: Boolean = false, openDrawer: Boolean = false, print: Boolean = true, masterOf: String? = null) {
+        printing.scope.launch {
+            runCatching { paid(r, perGuest, openDrawer, print) }
+            if (masterOf != null) parts.withLock { master(masterOf) }
+        }
+    }
+
+    // Whether there is a printer for receipts: with none, nobody is asked about paper.
+    suspend fun canPrint(): Boolean = printing.receiptPrinter() != null
+
+    // One at a time and in the order asked for, so that the master receipt
+    // comes out after the parts it adds up, also when one waits for the MRA.
+    private val parts = Mutex()
+
+    // The cashier answered for one part of a split check: its receipt (null:
+    // none wanted), then the master receipt when it was the last part.
+    fun afterAsk(receiptId: String?, masterOf: String?) {
+        printing.scope.launch {
+            parts.withLock {
+                if (receiptId != null) {
+                    runCatching { waitForMra(receiptId) }
+                    printCopy(receiptId).onFailure { printing.report(it.message ?: "The receipt did not print") }
+                }
+                if (masterOf != null) master(masterOf)
+            }
+        }
+    }
+
+    private suspend fun master(ticketId: String) {
+        if (canPrint()) printMaster(ticketId).onFailure { printing.report(it.message ?: "The master receipt did not print") }
+    }
+
+    // Every item and every payment of an order paid in parts, on one paper
+    // (MasterReceipt). Nothing is recorded and nothing goes to the MRA.
+    suspend fun printMaster(ticketId: String): Result<Unit> = runCatching { docs.print(masterOf(ticketId)).getOrThrow() }
+
+    suspend fun masterText(ticketId: String): String? = runCatching { textOf(masterOf(ticketId)) }.getOrNull()
+
+    private suspend fun masterOf(ticketId: String): ReceiptDoc {
+        val bills = db.receipts().billsOf(ticketId).mapNotNull { db.ops().receipt(it) }
+        require(bills.size >= 2) { "This order was not paid in parts" }
+        // a part paid on another till that has not reached this one: a master without it would be wrong
+        val onBills = bills.flatMap { db.receipts().lines(it.id) }.map { it.ticket_line_id }
+        val missing = null !in onBills && db.tickets().allLines(ticketId).any { it.paid && it.voided_at == null && it.id !in onBills }
+        require(!missing) { "The master receipt did not print: a part of this order was paid on another till and has not reached this one yet." }
+        val back = bills.sumOf { db.ops().refundedOf(it.id) }
+        val doc = com.restopos.core.print.MasterReceipt.of(bills.map { docFor(it) })
+        return doc.copy(refunded = back, refundedAll = back > 0 && back >= doc.total)
     }
 
     // An exchange is paid: the slip of what came back, then the receipt of what
@@ -218,12 +268,17 @@ class OrderOps @Inject constructor(
     }
 
     // the receipt is printed (a copy for each guest of a bill split equally), and the drawer opens if it should
-    private suspend fun paid(r: ReceiptEntity, perGuest: Boolean, openDrawer: Boolean = false) {
+    private suspend fun paid(r: ReceiptEntity, perGuest: Boolean, openDrawer: Boolean = false, print: Boolean = true) {
         val types = db.ops().allPaymentTypes().associateBy { it.id }
         val drawer = openDrawer || db.receipts().payments(r.id).any { types[it.payment_type_id]?.opens_drawer == true }
+        // no paper to open it with: the change is given now, whatever is answered about the receipt
+        if (!print && drawer) printing.receiptPrinter()?.let { p ->
+            printing.send(p, EscPos(EscPos.columnsFor(p.paper_mm)).drawer().bytes(), "Open cash drawer", again = null)
+                .onFailure { printing.report(it.message ?: "The drawer did not open") }
+        }
         waitForMra(r.id)
         val doc = docs.decode(r.doc ?: db.ops().receipt(r.id)?.doc)?.copy(fiscal = fiscalOf(r.id))
-        if (doc != null && printing.receiptPrinter() != null) {
+        if (print && doc != null && printing.receiptPrinter() != null) {
             if (perGuest && doc.payments.size >= 2) {
                 doc.payments.forEachIndexed { i, pay ->
                     docs.print(doc.copy(payments = listOf(pay), share = i + 1, shares = doc.payments.size), drawer && i == 0)
@@ -321,13 +376,16 @@ class OrderOps @Inject constructor(
     // The receipt as plain text, to send by e-mail or message.
     suspend fun receiptText(receiptId: String): String? {
         val r = db.ops().receipt(receiptId) ?: return null
-        val d = docFor(r)
+        return textOf(docFor(r))
+    }
+
+    private suspend fun textOf(d: ReceiptDoc): String {
         val shop = printing.shop()
         val out = ArrayList<String>()
         out += shop.name
         if (shop.address.isNotBlank()) out += shop.address
         if (shop.vat.isNotBlank()) out += "VAT " + shop.vat
-        out += "Receipt " + d.number + " · " + java.text.SimpleDateFormat("d MMM yyyy HH:mm", java.util.Locale.UK).format(java.util.Date(d.time))
+        out += (d.parts?.let { "Summary of $it receipts" } ?: ("Receipt " + d.number)) + " · " + java.text.SimpleDateFormat("d MMM yyyy HH:mm", java.util.Locale.UK).format(java.util.Date(d.time))
         out += ""
         d.lines.forEach { l ->
             out += "" + (l.qty + 500) / 1000 + " x " + l.name + "  " + docs.money(l.amount)

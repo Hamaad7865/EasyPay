@@ -70,6 +70,7 @@ export type ReceiptDoc = {
   customer?: string | null;
   share?: number | null;
   shares?: number | null;
+  parts?: number | null;
   reprint?: boolean;
   refunded?: number;
   refundedAll?: boolean;
@@ -520,7 +521,8 @@ function receiptOut(b: Block, d: ReceiptDoc, shop: Shop, decimals: number, logo:
     case "header":
       return words(shop.header);
     case "title": {
-      const out: Out[] = [{ o: "line", s: kind === "bill" ? "BILL" : kind === "refund" ? "REFUND" : "RECEIPT" }];
+      const out: Out[] = [{ o: "line", s: kind === "bill" ? "BILL" : kind === "refund" ? "REFUND" : kind === "master" ? "MASTER RECEIPT" : "RECEIPT" }];
+      if (d.parts !== null && d.parts !== undefined) out.push({ o: "line", s: `Summary of ${d.parts} receipts` }, { o: "line", s: "Not a fiscal receipt" });
       if (d.reprint) out.push({ o: "line", s: "COPY" });
       if ((d.refunded ?? 0) > 0) out.push({ o: "line", s: d.refundedAll ? "*** REFUNDED ***" : `*** PARTLY REFUNDED: ${n(d.refunded ?? 0)} ***` });
       return out;
@@ -578,7 +580,7 @@ function receiptOut(b: Block, d: ReceiptDoc, shop: Shop, decimals: number, logo:
     case "payments":
       return payments.flatMap((p) => {
         const out: Out[] = [{ o: "row", left: p.name, right: n(p.amount) }];
-        if (nb(p.reference)) out.push({ o: "line", s: `  Ref: ${p.reference}` });
+        if (nb(p.reference)) out.push({ o: "line", s: (kind === "master" ? "  Receipt: " : "  Ref: ") + p.reference });
         if (p.tendered !== null && p.tendered !== undefined && (p.change ?? 0) > 0)
           out.push({ o: "row", left: "  Given", right: n(p.tendered) }, { o: "row", left: "  Change", right: n(p.change ?? 0) });
         return out;

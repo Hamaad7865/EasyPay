@@ -116,7 +116,10 @@ internal object PaperWalk {
             "header" -> words(shop.header)
             // the MRA's QR code, or the words in its place, at the top of what the customer gets
             "title" -> fiscal(d.fiscal) + listOfNotNull(
-                Out.Line(when (d.kind) { "bill" -> "BILL"; "refund" -> "REFUND"; else -> "RECEIPT" }),
+                Out.Line(when (d.kind) { "bill" -> "BILL"; "refund" -> "REFUND"; "master" -> "MASTER RECEIPT"; else -> "RECEIPT" }),
+                // in the title, which no design can hide: it is not one more receipt for the same sale
+                d.parts?.let { Out.Line("Summary of $it receipts") },
+                d.parts?.let { Out.Line("Not a fiscal receipt") },
                 if (d.reprint) Out.Line("COPY") else null,
                 if (d.refunded > 0) Out.Line(if (d.refundedAll) "*** REFUNDED ***" else "*** PARTLY REFUNDED: ${n(d.refunded)} ***") else null,
             )
@@ -154,7 +157,7 @@ internal object PaperWalk {
             "payments" -> d.payments.flatMap { pay ->
                 listOfNotNull(
                     Out.Row(pay.name, n(pay.amount)),
-                    pay.reference?.takeIf { it.isNotBlank() }?.let { Out.Line("  Ref: $it") },
+                    pay.reference?.takeIf { it.isNotBlank() }?.let { Out.Line((if (d.kind == "master") "  Receipt: " else "  Ref: ") + it) },
                 ) + if (pay.tendered != null && pay.change > 0) listOf(Out.Row("  Given", n(pay.tendered)), Out.Row("  Change", n(pay.change))) else emptyList()
             } + listOfNotNull(
                 d.owed?.let { Out.Row("Balance owed on account", n(it)) },
