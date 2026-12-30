@@ -1,11 +1,13 @@
 import Link from "next/link";
 import { isOffline } from "@/lib/plan";
 import { BUSINESS_TYPES, PLAN_HELP, PLANS, PREMIUM_MRA } from "@/lib/platform";
+import { PLATFORM_WORDS, type TillPlatform } from "@/lib/till-platform";
 import { asMra, MRA_STATE_WORDS, onMra, type ChecklistLine, type TillMraStatus } from "@/lib/mra";
 import { Submit, Wait } from "../../../backoffice/busy";
 import { cap, day, dayTime, Notes, supportId } from "../../bits";
 import { ConfirmSubmit } from "../../confirm";
 import { Password } from "../../password";
+import { PlatformPick, PlatformTag } from "../../platform";
 import { type Login, LoginsTable } from "./logins";
 import { ManyStores, type StoresAction } from "./many-stores";
 import { type CodeAction, type TabletCode, Tablets } from "./tablets";
@@ -28,12 +30,15 @@ export type Tenant = {
   // Premium MRA: off, setting_up, training, live (0116)
   mra: string;
 };
-export type Store = { id: string; name: string; code: string };
+// till_platform: what its tills run on, where a new code starts from (0166)
+export type Store = { id: string; name: string; code: string; till_platform: TillPlatform };
 export type Till = {
   id: string;
   store_id: string;
   name: string;
   code: string;
+  // a tablet or a Windows computer (0166)
+  platform: TillPlatform;
   app_version: string | null;
   last_seen_at: string | null;
   last_receipt_seq: string;
@@ -58,6 +63,7 @@ export type TenantActions = {
   setStatus: Action;
   addStore: Action;
   addStores: StoresAction;
+  setStorePlatform: Action;
   setBranches: Action;
   setTillActive: Action;
   addLogin: Action;
@@ -91,12 +97,13 @@ const ACTIONS: Record<string, string> = {
   "login.password": "Password changed",
   "login.pin": "Till PIN set",
   "store.add": "Store added",
+  "store.platform": "What a store's tills run on",
   "login.branches": "Where a login works changed",
   "tenant.details": "Details changed",
   "till.deactivate": "Till deactivated",
   "till.activate": "Till reactivated",
-  "tablet.add": "Code made for a new tablet",
-  "tablet.move": "Code made for a replacement tablet",
+  "tablet.add": "Code made for a new till",
+  "tablet.move": "Code made for a replacement",
   "tablet.code_end": "Code taken back",
   "backoffice.open": "Back office opened by EasyPay",
   "till.remove": "Till removed",
@@ -111,6 +118,9 @@ const ACTIONS: Record<string, string> = {
 
 const count = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 
+// what was written down before 0166 says no platform
+const platformWord = (v: unknown) => PLATFORM_WORDS[v as TillPlatform] ?? "";
+
 function auditNote(a: Audit): string {
   const d = a.detail ?? {};
   if (a.action === "tenant.plan" || a.action === "tenant.business_type") return `${String(d.from)} to ${String(d.to)}`;
@@ -121,7 +131,10 @@ function auditNote(a: Audit): string {
   if (a.action === "tenant.suspended") return String(d.reason ?? "");
   if (a.action === "login.add") return `${String(d.name)} as ${String(d.role)}`;
   if (a.action === "store.add") return `${String(d.name)} (${String(d.code)})`;
-  if (a.action === "till.deactivate" || a.action === "till.activate" || a.action === "tablet.move" || a.action === "till.remove") return String(d.code ?? "");
+  if (a.action === "store.platform") return `${String(d.name)}: ${platformWord(d.to)}`;
+  if (a.action === "tablet.add") return platformWord(d.platform);
+  if (a.action === "tablet.move") return [d.code, platformWord(d.platform)].filter(Boolean).join(", ");
+  if (a.action === "till.deactivate" || a.action === "till.activate" || a.action === "till.remove") return String(d.code ?? "");
   if (a.action === "tablet.code_remove") return `ending ${String(d.hint ?? "")}`;
   if (a.action === "till.rename") return `${String(d.from_name)} (${String(d.from_code)}) to ${String(d.name)} (${String(d.code)})`;
   // a Go live that cleared the trying (0157): from /admin, or from a till by its owner
@@ -235,6 +248,7 @@ export function TenantView({
                 {which}
                 <input name="name" placeholder="Store name" aria-label="Store name" required />
                 <input name="code" placeholder="Store code, e.g. S2" aria-label="Store code" required />
+                <PlatformPick label="Its tills run on" />
                 <Submit>Add store</Submit>
               </form>
             )}
@@ -244,8 +258,8 @@ export function TenantView({
                 <thead>
                   <tr>
                     <th>Till</th>
+                    <th>Runs on</th>
                     <th>Last seen</th>
-                    <th>App</th>
                     <th className="num">Receipts</th>
                     <th>Status</th>
                     <th />
@@ -257,8 +271,19 @@ export function TenantView({
                     return [
                       <tr key={st.id} className="adm-group">
                         <td colSpan={6}>
-                          {st.name}
-                          <span className="chip">{st.code}</span>
+                          <div className="adm-store">
+                            <span>
+                              {st.name}
+                              <span className="chip">{st.code}</span>
+                            </span>
+                            <form action={actions.setStorePlatform}>
+                              {which}
+                              <input type="hidden" name="store" value={st.id} />
+                              <input type="hidden" name="platform" value={st.till_platform === "windows" ? "android" : "windows"} />
+                              <span className="muted">New tills: {PLATFORM_WORDS[st.till_platform]}</span>
+                              <Submit className="btn-quiet btn-sm">Change to {PLATFORM_WORDS[st.till_platform === "windows" ? "android" : "windows"]}</Submit>
+                            </form>
+                          </div>
                         </td>
                       </tr>,
                       here.length === 0 && (
@@ -274,8 +299,11 @@ export function TenantView({
                             <span className="strong">{d.name}</span>
                             <span className="sub">{d.code}</span>
                           </td>
+                          <td>
+                            <PlatformTag platform={d.platform} />
+                            <span className="sub">{d.app_version ?? "Version unknown"}</span>
+                          </td>
                           <td>{d.last_seen_at ? dayTime(d.last_seen_at) : <span className="muted">Never</span>}</td>
-                          <td>{d.app_version ?? <span className="muted">Unknown</span>}</td>
                           <td className="num">{d.last_receipt_seq}</td>
                           <td>
                             <span className={d.active ? "badge green" : "badge"}>{d.active ? "Active" : "Deactivated"}</span>
@@ -339,7 +367,7 @@ export function TenantView({
             tenant={tenant.id}
             offline={offline}
             stores={stores}
-            tills={tills.filter((d) => d.active).map((d) => ({ id: d.id, name: d.name, code: d.code, store: stores.find((st) => st.id === d.store_id)?.name ?? "" }))}
+            tills={tills.filter((d) => d.active).map((d) => ({ id: d.id, name: d.name, code: d.code, platform: d.platform, store: stores.find((st) => st.id === d.store_id)?.name ?? "" }))}
             codes={codes}
             addTablet={actions.addTablet}
             moveTablet={actions.moveTablet}

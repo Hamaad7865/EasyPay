@@ -21,6 +21,7 @@ export type TenantLine = {
   stores: number;
   logins: number;
   tills: number;
+  tillsOn: string;
   lastSale: number | null;
   lastSaleShown: string;
   created: number;
@@ -45,7 +46,7 @@ export function TenantsTable({ rows, start }: { rows: TenantLine[]; start: Start
   const t = useTable("/admin", start);
   const status = t.get("status");
   const type = t.get("type");
-  const hay = useMemo(() => new Map(rows.map((r) => [r.id, fold([r.name, r.code, r.type, r.plan, r.reason ?? ""].join(" "))])), [rows]);
+  const hay = useMemo(() => new Map(rows.map((r) => [r.id, fold([r.name, r.code, r.type, r.plan, r.tillsOn, r.reason ?? ""].join(" "))])), [rows]);
   const byName = (a: TenantLine, b: TenantLine) => a.name.localeCompare(b.name);
   const shown = t.sorted(
     rows.filter((r) => (!status || (status === "active") === r.active) && (!type || r.type === type) && t.finds(hay.get(r.id)!)),
@@ -127,7 +128,10 @@ export function TenantsTable({ rows, start }: { rows: TenantLine[]; start: Start
                   </td>
                   <td className="num">{r.stores}</td>
                   <td className="num">{r.logins}</td>
-                  <td className="num">{r.tills}</td>
+                  <td className="num">
+                    {r.tills}
+                    {r.tillsOn && <span className="sub">{r.tillsOn}</span>}
+                  </td>
                   <td>{r.lastSale == null ? <span className="muted">Never</span> : r.lastSaleShown}</td>
                   <td>{r.createdShown}</td>
                   <td>

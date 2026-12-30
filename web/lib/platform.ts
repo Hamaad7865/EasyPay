@@ -54,6 +54,7 @@ const MESSAGES: Record<string, string> = {
   "reason-required": "Give a reason for suspending.",
   "bad-status": "Status must be active or suspended.",
   "plan-required": "A plan name is required.",
+  "bad-platform": "Choose Android or Windows.",
   "bad-plan": "Choose Trial, Offline or Premium.",
   "bad-business-type": "Choose restaurant or retail.",
   "open-orders": "This client has open orders. Close or cancel them on the till first, then change the type.",

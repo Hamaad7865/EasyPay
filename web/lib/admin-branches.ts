@@ -1,5 +1,6 @@
 import { PLACE_STORES } from "./store-lines";
 import type { Db } from "./stock-between";
+import type { TillPlatform } from "./till-platform";
 
 // What /admin does about a client's branches. EasyPay's own work on a client's account, so it runs as the owner
 // (withOwner, lib/db.ts), inside the caller's transaction. A store and a login are made by platform.add_store and
@@ -11,16 +12,23 @@ const refuse = (code: string): never => {
 };
 export const MOST_STORES = 100;
 
+// One store, and what its tills run on (0166).
+export async function addStore(c: Db, admin: string, tenant: string, s: { name: string; code: string }, platform: TillPlatform = "android"): Promise<string> {
+  const id = (await c.query(`select platform.add_store($1, $2, $3, $4) as id`, [admin, tenant, s.name, s.code])).rows[0].id as string;
+  await c.query(`select platform.set_store_platform($1, $2, $3)`, [admin, id, platform]);
+  return id;
+}
+
 // Many stores at once, all of them or none, with their addresses and phones. One that is refused says which line it is
 // on: bad-line:3:store-code-taken.
-export async function addStores(c: Db, admin: string, tenant: string, stores: { name: string; code: string; address?: string; phone?: string }[]): Promise<number> {
+export async function addStores(c: Db, admin: string, tenant: string, stores: { name: string; code: string; address?: string; phone?: string }[], platform: TillPlatform = "android"): Promise<number> {
   await c.query(`select platform.require_admin($1)`, [admin]);
   if (stores.length === 0) refuse("no-stores");
   if (stores.length > MOST_STORES) refuse("too-many-stores");
   const made: string[] = [];
   for (const [n, s] of stores.entries()) {
     try {
-      made.push((await c.query(`select platform.add_store($1, $2, $3, $4) as id`, [admin, tenant, s.name, s.code])).rows[0].id);
+      made.push(await addStore(c, admin, tenant, s, platform));
     } catch (e) {
       // P0001: what add_store itself refuses. Anything else is not about the line.
       if ((e as { code?: string }).code === "P0001") refuse(`bad-line:${n + 1}:${(e as Error).message}`);

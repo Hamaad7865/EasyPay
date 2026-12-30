@@ -2,7 +2,7 @@ import { X509Certificate } from "node:crypto";
 import { revalidatePath } from "next/cache";
 import { cookies } from "next/headers";
 import { notFound, redirect } from "next/navigation";
-import { addLogin as newLogin, addStores as newStores, setLoginBranches } from "@/lib/admin-branches";
+import { addLogin as newLogin, addStore as newStore, addStores as newStores, setLoginBranches } from "@/lib/admin-branches";
 import { db, everyBranch, withOwner, withTenant } from "@/lib/db";
 import { hashPin, isPin } from "@/lib/pin";
 import { isOffline } from "@/lib/plan";
@@ -10,6 +10,7 @@ import { adminMessage, PREMIUM_MRA, requirePlatformAdmin } from "@/lib/platform"
 import { asMra, mraNotice, type ChecklistLine } from "@/lib/mra";
 import { loginForRestaurant, passwordProblem, removeLogin, setLoginPassword } from "@/lib/platform-auth";
 import { storeLines } from "@/lib/store-lines";
+import { asTillPlatform, PLATFORM_WORDS } from "@/lib/till-platform";
 import { AS_COOKIE, AS_PATH, adminInside } from "@/lib/tenant";
 import type { StoresAnswer } from "./many-stores";
 import type { CodeAnswer, TabletCode } from "./tablets";
@@ -309,12 +310,9 @@ async function addStore(formData: FormData) {
   "use server";
   const { adminId, tenantId } = await tenantOf(formData);
   try {
-    await db().query(`select platform.add_store($1, $2, $3, $4)`, [
-      adminId,
-      tenantId,
-      String(formData.get("name") ?? ""),
-      String(formData.get("code") ?? ""),
-    ]);
+    const platform = asTillPlatform(formData.get("platform"));
+    if (!platform) throw new Error("bad-platform");
+    await withOwner((c) => newStore(c, adminId, tenantId, { name: String(formData.get("name") ?? ""), code: String(formData.get("code") ?? "") }, platform));
   } catch (e) {
     back(tenantId, "error", adminMessage(e));
   }
@@ -330,17 +328,37 @@ async function addStores(_was: StoresAnswer, formData: FormData): Promise<Stores
   const { adminId, tenantId } = await tenantOf(formData);
   const taken = ((await db().query(`select code from stores where tenant_id = $1`, [tenantId])).rows as { code: string }[]).map((r) => r.code);
   const typed = storeLines(String(formData.get("stores") ?? ""), taken);
-  if (typed.length === 0) return { error: "Type a store on each line, as: Rose Hill, RH" };
+  const platform = asTillPlatform(formData.get("platform"));
+  if (!platform) return { error: adminMessage(new Error("bad-platform")) };
+  if (typed.length === 0) return { error: "Type a store on each line, as: Rose Hill, RH", platform };
   const wrong = typed.find((s) => s.error);
-  if (wrong) return { error: `Line ${wrong.line} (${wrong.name}): ${wrong.error} None of them was added.` };
+  if (wrong) return { error: `Line ${wrong.line} (${wrong.name}): ${wrong.error} None of them was added.`, platform };
   try {
-    await withOwner((c) => newStores(c, adminId, tenantId, typed));
+    await withOwner((c) => newStores(c, adminId, tenantId, typed, platform));
   } catch (e) {
     const bad = /^bad-line:(\d+):(.+)$/.exec(e instanceof Error ? e.message : "");
-    return { error: bad ? `Line ${bad[1]} (${typed[Number(bad[1]) - 1]?.name ?? ""}): ${adminMessage(new Error(bad[2]))} None of them was added.` : adminMessage(e) };
+    return { platform, error: bad ? `Line ${bad[1]} (${typed[Number(bad[1]) - 1]?.name ?? ""}): ${adminMessage(new Error(bad[2]))} None of them was added.` : adminMessage(e) };
   }
   revalidatePath(`/admin/tenants/${tenantId}`);
   back(tenantId, "notice", `${typed.length} ${typed.length === 1 ? "store" : "stores"} added. Whoever works at every store works at them too.`);
+}
+
+// What a store's tills run on (0166): what its next code starts from. The tills it has, and the codes made, stay as they are.
+async function setStorePlatform(formData: FormData) {
+  "use server";
+  const { adminId, tenantId } = await tenantOf(formData);
+  const storeId = String(formData.get("store") ?? "");
+  const platform = asTillPlatform(formData.get("platform"));
+  if (!UUID.test(storeId) || !platform) notFound();
+  const owned = await db().query(`select name from stores where id = $1 and tenant_id = $2 and deleted_at is null`, [storeId, tenantId]);
+  if (!owned.rowCount) back(tenantId, "error", "That store does not exist.");
+  try {
+    await db().query(`select platform.set_store_platform($1, $2, $3)`, [adminId, storeId, platform]);
+  } catch (e) {
+    back(tenantId, "error", adminMessage(e));
+  }
+  revalidatePath(`/admin/tenants/${tenantId}`);
+  back(tenantId, "notice", `New tills of ${owned.rows[0].name} are ${PLATFORM_WORDS[platform]} ones now. The tills it has, and the codes already made, stay as they are.`);
 }
 
 // Where a login works: some stores, whose figures and stock are then all it sees, or every store (none ticked).
@@ -389,13 +407,15 @@ async function addTablet(_was: CodeAnswer, formData: FormData): Promise<CodeAnsw
   "use server";
   const { adminId, tenantId } = await tenantOf(formData);
   const storeId = String(formData.get("store") ?? "");
+  const platform = asTillPlatform(formData.get("platform"));
   if (!UUID.test(storeId)) notFound();
+  if (!platform) return { error: adminMessage(new Error("bad-platform")) };
   const owned = await db().query(`select name from stores where id = $1 and tenant_id = $2 and deleted_at is null`, [storeId, tenantId]);
   if (!owned.rowCount) return { error: "That store does not exist." };
   try {
-    const made = (await db().query(`select platform.tablet_code_add($1, $2) as r`, [adminId, storeId])).rows[0].r as { id: string; code: string };
+    const made = (await db().query(`select platform.tablet_code_add($1, $2, $3) as r`, [adminId, storeId, platform])).rows[0].r as { id: string; code: string };
     revalidatePath(`/admin/tenants/${tenantId}`);
-    return { id: made.id, code: made.code, what: `Code for a new tablet in ${owned.rows[0].name}` };
+    return { id: made.id, code: made.code, platform, what: `Code for a new ${PLATFORM_WORDS[platform]} till in ${owned.rows[0].name}` };
   } catch (e) {
     return { error: adminMessage(e) };
   }
@@ -407,13 +427,15 @@ async function moveTablet(_was: CodeAnswer, formData: FormData): Promise<CodeAns
   "use server";
   const { adminId, tenantId } = await tenantOf(formData);
   const deviceId = String(formData.get("device") ?? "");
+  const platform = asTillPlatform(formData.get("platform"));
   if (!UUID.test(deviceId)) notFound();
+  if (!platform) return { error: adminMessage(new Error("bad-platform")) };
   const owned = await db().query(`select name, code from pos_devices where id = $1 and tenant_id = $2`, [deviceId, tenantId]);
   if (!owned.rowCount) return { error: "That till does not exist." };
   try {
-    const made = (await db().query(`select platform.tablet_code_move($1, $2) as r`, [adminId, deviceId])).rows[0].r as { id: string; code: string };
+    const made = (await db().query(`select platform.tablet_code_move($1, $2, $3) as r`, [adminId, deviceId, platform])).rows[0].r as { id: string; code: string };
     revalidatePath(`/admin/tenants/${tenantId}`);
-    return { id: made.id, code: made.code, what: `Code for the tablet that replaces ${owned.rows[0].name} (${owned.rows[0].code})` };
+    return { id: made.id, code: made.code, platform, what: `Code for the ${PLATFORM_WORDS[platform]} till that replaces ${owned.rows[0].name} (${owned.rows[0].code})` };
   } catch (e) {
     return { error: adminMessage(e) };
   }
@@ -582,14 +604,14 @@ export default async function TenantPage({
   const [stores, tills, logins, roles, audit, codes, setup] = await Promise.all([
     pool
       .query(
-        `select s.id, s.name, s.code
+        `select s.id, s.name, s.code, s.till_platform
            from stores s where s.tenant_id = $1 and s.deleted_at is null order by s.created_at`,
         [id],
       )
       .then((r) => r.rows as Store[]),
     pool
       .query(
-        `select d.id, d.store_id, d.name, d.code, d.app_version, d.last_seen_at, d.last_receipt_seq, d.mra_ebs_id, d.mra_status,
+        `select d.id, d.store_id, d.name, d.code, d.platform, d.app_version, d.last_seen_at, d.last_receipt_seq, d.mra_ebs_id, d.mra_status,
                 d.deleted_at is null as active, platform.till_is_bare(d.tenant_id, d.id) as bare
            from pos_devices d where d.tenant_id = $1 order by d.created_at`,
         [id],
@@ -664,7 +686,7 @@ export default async function TenantPage({
       error={sp.error}
       notice={sp.notice}
       actions={{
-        setDetails, setPlan, setFeatures, setBusinessType, setStatus, addStore, addStores, setBranches, setTillActive, addLogin, setPassword, setPin, setActive,
+        setDetails, setPlan, setFeatures, setBusinessType, setStatus, addStore, addStores, setStorePlatform, setBranches, setTillActive, addLogin, setPassword, setPin, setActive,
         addTablet, moveTablet, endCode, openBackOffice, removeTill, renameTill, removeCode, goLive, backToSettingUp,
         setMra, setTillMraIds, setMraConnection,
       }}

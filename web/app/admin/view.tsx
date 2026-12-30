@@ -1,10 +1,12 @@
 import { Store } from "lucide-react";
 import { BUSINESS_TYPES, PLAN_HELP, PLANS } from "@/lib/platform";
+import { platformCount } from "@/lib/till-platform";
 import { Submit } from "../backoffice/busy";
 import type { Start } from "../backoffice/table-kit";
 import { Empty } from "../backoffice/ui";
 import { ago, cap, day, Notes, supportId } from "./bits";
 import { Password, Pin } from "./password";
+import { PlatformPick } from "./platform";
 import { type TenantLine, TenantsTable } from "./tenants-table";
 
 export type TenantRow = {
@@ -20,6 +22,8 @@ export type TenantRow = {
   stores: number;
   logins: number;
   devices: number;
+  // how many of them are Windows computers (0166)
+  windows: number;
   last_sale: string | null;
 };
 
@@ -45,6 +49,7 @@ export function AdminHome({
   const never = tenants.filter((t) => !t.last_sale).length;
   const stores = tenants.reduce((n, t) => n + t.stores, 0);
   const tills = tenants.reduce((n, t) => n + t.devices, 0);
+  const windows = tenants.reduce((n, t) => n + t.windows, 0);
   const lines: TenantLine[] = tenants.map((t) => ({
     id: t.id,
     code: supportId(t.id),
@@ -57,6 +62,7 @@ export function AdminHome({
     stores: t.stores,
     logins: t.logins,
     tills: t.devices,
+    tillsOn: platformCount(t.devices - t.windows, t.windows),
     lastSale: t.last_sale ? new Date(t.last_sale).getTime() : null,
     lastSaleShown: t.last_sale ? ago(t.last_sale, now) : "",
     created: new Date(t.created_at).getTime(),
@@ -78,6 +84,7 @@ export function AdminHome({
               <strong>{tills}</strong>
               <span>
                 in {stores} {stores === 1 ? "store" : "stores"}
+                {windows > 0 && `: ${platformCount(tills - windows, windows)}`}
               </span>
             </div>
             <div className="home-fig">
@@ -122,6 +129,11 @@ export function AdminHome({
                   </label>
                 ))}
               </div>
+            </div>
+            <div className="field">
+              Its tills run on
+              <PlatformPick label="Its tills run on" />
+              <span className="help">What the first store&apos;s codes start from. Each code can be for the other.</span>
             </div>
             <label className="field">
               Owner&apos;s name

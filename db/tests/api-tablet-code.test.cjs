@@ -65,6 +65,17 @@ function check(name, cond, extra) {
     check('C2 the tablet that used it may ask again, and has a new key', again.status === 200 && again.json.deviceId === device && again.json.syncKey !== r.json.syncKey);
     check('C2 the key before it opens nothing', (await pulls(device, r.json.syncKey)).status === 401 && (await pulls(device, again.json.syncKey)).status === 200);
 
+    // C2b a code is for a tablet or for a Windows computer (0166)
+    const forWin = (await q1(`select tablet_code_make($1, $2, null, 'windows') as r`, [tid, store])).r;
+    const onTablet = await call('POST', '/devices/redeem', null, { code: forWin.code, deviceId: crypto.randomUUID(), tablet: 'tablet-w' });
+    check('C2b a tablet is told a Windows code is not for it', onTablet.status === 409 && onTablet.json.why === 'wrong-platform' && /for a Windows till/.test(onTablet.json.error), onTablet.status + ' ' + onTablet.text.slice(0, 140));
+    const pc = crypto.randomUUID();
+    const onPc = await call('POST', '/devices/redeem', null, { code: forWin.code, deviceId: pc, tablet: 'pc-w', platform: 'windows', appVersion: '1.0' });
+    check('C2b the Windows till is set up with it, and is known as one', onPc.status === 200 && (await q1(`select platform from pos_devices where id = $1`, [pc])).platform === 'windows', String(onPc.status));
+    const plain = await make();
+    const pcNo = await call('POST', '/devices/redeem', null, { code: plain.code, deviceId: crypto.randomUUID(), tablet: 'pc-x', appVersion: 'windows-4' });
+    check('C2b and told an Android code is not for it, also by its version alone', pcNo.status === 409 && pcNo.json.why === 'wrong-platform' && /for an Android till/.test(pcNo.json.error), pcNo.status + ' ' + pcNo.text.slice(0, 140));
+
     // C3 a tablet that replaces another is that till
     await c.query(`select revoke_device_key($1)`, [device]);
     await c.query(`update tablet_codes set ended_at = now() where device_id = $1 and ended_at is null`, [device]);
@@ -91,7 +102,7 @@ function check(name, cond, extra) {
     check('C4 a code that is none of ours is 404, said plainly', wrong.status === 404 && /not a code/.test(wrong.json.error) && empty.status === 404, wrong.status + ' ' + empty.status);
     check('C4 a call that is not a tablet\'s is 400', noDevice.status === 400 && noTablet.status === 400 && notJson.status === 400, [noDevice.status, noTablet.status, notJson.status].join(' '));
     const tills = await q1(`select count(*)::int as n from pos_devices where tenant_id = $1`, [tid]);
-    check('C4 and through all of it one till was made', tills.n === 1, String(tills.n));
+    check('C4 and through all of it one till was made for each code used', tills.n === 2, String(tills.n));
   } finally {
     await devguard.cleanupTenant(c, tid);
     const left = (await q1(`select count(*)::int n from tablet_codes where tenant_id = $1`, [tid])).n;
