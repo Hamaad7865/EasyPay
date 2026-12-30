@@ -38,7 +38,8 @@ class RestaurantOrderTest {
         tap("Send to kitchen", part = true); wait(800); shot("sent")
         tap("Kitchen"); wait(); shot("kitchen")
         tap("Tables"); tap("2"); shot("table")
-        tap("Pay", part = false); wait(600); shot("pay"); keys("1000"); tap("Charge", part = true); wait(1200); shot("done")
+        tap("Pay", part = false); wait(600); shot("pay"); keys("1000"); tap("Charge", part = true)
+        until("Print a receipt for this payment?"); shot("asked"); tap("Yes, print"); wait(1200); shot("done")
         assertTrue(paper.words(), "560.00" in paper.words() && "440.00" in paper.words())
         tap("Done", part = true); wait(800); shot("after")
         tap("Receipts", first = true); wait(500); tap("DM-T1-000001"); wait(500); shot("receipt")
@@ -169,12 +170,29 @@ class MorePagesTest {
         check(1); until("A master receipt for the whole order"); assertFalse("the master came before the answer", "Payment 1: Cash" in paper.words())
         tap("No"); until("Payment complete"); printed("Payment 1: Cash"); printed("Payment 2: Cash"); shot("master"); tap("Done", part = true); wait(800)
         seat(); tap("Denim jacket, M"); wait(500); shot("second-order")
-        tap("Pay"); pay(); until("Payment complete"); tap("Done", part = true); wait(600); quiet()
+        tap("Pay"); pay(); until("Print a receipt for this payment?"); tap("No"); until("Payment complete"); tap("Done", part = true); wait(600); quiet()
         tap("Receipts", first = true); wait(700); shot("receipts")
         tap("2 bills"); wait(500); shot("opened")
         until("Bill 1 of 2"); until("Bill 2 of 2"); assertTrue(all().toString(), all().any { it.startsWith("1st order at this table") } && all().any { it.startsWith("2nd order at this table") } && "Rs 3,540.00" in all())
         tap("2 bills"); wait(500); assertFalse("still open", "Bill 1 of 2" in all())
     } }
+    // A table's bill shared equally: asked once, at the end; yes gives each guest a copy, and the one with both payments
+    @Test fun sharedBill() { val paper = Paper(); Hand.at(Walk.till("shared", true, paper), "shared-bill", 1280, 760) {
+        openTheDay(); tap("Tables"); wait(500); tap("1"); tap("2", first = false); wait(500); tap("Cotton scarf, Red"); tap("Pay"); wait(600)
+        tap("Equally"); wait(400); shot("equally")
+        tap("Exact"); tap("Charge", part = true); wait(800); assertFalse("asked before the last share", has("Print a receipt")); shot("second")
+        tap("Exact"); tap("Charge", part = true); until("Print a receipt for each payment?"); shot("asked")
+        val number = "DM-T1-000001"; assertFalse("printed before the answer", number in paper.words())
+        tap("Yes, print"); until("Payment complete")
+        fun copies() = paper.words().split("RECEIPT").size - 1
+        repeat(60) { if (copies() < 3) wait(120) }; assertTrue("${copies()} papers: ${paper.words()}", copies() == 3)
+    } }
+    // With no receipt printer the question still comes, and says that nothing will print
+    @Test fun noPrinter() = Hand.at(Demo.till("no-printer", true), "no-printer", 1280, 760) {
+        openTheDay(); tap("Tables"); wait(500); tap("1"); tap("2", first = false); wait(500); tap("Cotton scarf, Red"); tap("Pay"); wait(600)
+        tap("Exact"); tap("Charge", part = true); until("Print a receipt for this payment?"); until("No receipt printer is set up on this till"); shot("asked")
+        tap("No"); until("Payment complete"); shot("done")
+    }
     @Test fun refund() { val paper = Paper(); Hand.at(Walk.till("refund", true, paper), "refund") {
         openTheDay(); tap("Quick sale"); tap("Cotton scarf, Red"); tap("Pay"); wait(600); tap("Exact"); tap("Charge", part = true); until("Payment complete"); shot("done"); tap("Next sale")
         tap("Receipts", first = true); wait(500); tap("Cancel order"); wait(500); tap("Rung up by mistake"); shot("cancel"); tap("Cancel, give back", part = true); wait(1200); shot("cancelled")
