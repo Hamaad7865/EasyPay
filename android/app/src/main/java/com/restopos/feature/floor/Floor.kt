@@ -391,13 +391,13 @@ fun FloorScreen(
             BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().dots()) {
                 if (ui.ready && ui.tables.isEmpty()) {
                     T(
-                        (if (com.restopos.core.data.Journey.alone) "No tables yet. Tap Edit plan to add them and draw the floor." else "No tables yet. Draw the floor plan in the back office, under Tables, and it shows here."),
+                        "No tables yet. Tap Edit plan to add them and draw the floor.",
                         15.sp, 600, V.Text2, Modifier.align(Alignment.Center).padding(40.dp), lines = 3,
                     )
                 }
-                // A restaurant that works on its own has no back office: its plan is
-                // drawn here. Not while an order or a booking is in hand.
-                if (com.restopos.core.data.Journey.alone && moving == null && assigning == null) {
+                // The plan is drawn here as well as in the back office, by whoever may
+                // change settings. Not while an order or a booking is in hand.
+                if (ui.ready && moving == null && assigning == null) {
                     VBtn("Edit plan", Modifier.align(Alignment.BottomStart), height = 42.dp, radius = 12.dp, size = 14.sp, pad = 14.dp) { vm.pick(null); vm.plan.open(zone) }
                 }
                 val cw = maxWidth - 96.dp

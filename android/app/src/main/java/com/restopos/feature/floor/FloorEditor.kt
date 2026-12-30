@@ -49,6 +49,7 @@ import com.restopos.core.common.Uuid7
 import com.restopos.core.common.tableLabel
 import com.restopos.core.data.Approvals
 import com.restopos.core.data.FloorPlan
+import com.restopos.core.data.Journey
 import com.restopos.core.data.NeedsApproval
 import com.restopos.core.data.ServiceRepository
 import com.restopos.core.data.StaffMember
@@ -67,15 +68,17 @@ import com.restopos.core.ui.VBtn
 import com.restopos.core.ui.VI
 import com.restopos.core.ui.quietTap
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.roundToInt
 
 // The floor plan, changed on the tablet.
 //
-// A restaurant that works on its own (the offline edition) has no back
-// office, so its tablet does what the back office's floor plan page does:
+// It does what the back office's floor plan page does, on every plan (at
+// first only where the tablet works on its own and has no back office):
 // drag a table to place it, drag its corner to size it, tap it to change its
 // number, covers or shape, add several at once, take one away, and name, add
 // or remove a room. Nothing is saved until Save, which sends the room as it
@@ -106,6 +109,9 @@ data class FloorEdit(
     val removedElements: List<String> = emptyList(),
 )
 
+// how long a saved change is waited for to come back with the till's next pull
+private const val LANDS = 10_000L
+
 class FloorEditing(
     private val scope: CoroutineScope,
     private val service: ServiceRepository,
@@ -126,6 +132,23 @@ class FloorEditing(
     fun rooms(e: FloorEdit): List<String> = (floor().zones + e.made + e.room).distinct()
     // an element, as room a new piece has to leave: it stands on the plan as a table does
     private fun block(p: FloorPlan.Element) = FloorPlan.Table(p.id, "", 1, "square", p.x, p.y, p.w, p.h)
+
+    // A till linked to the cloud has a change it sent in its own tables only
+    // once the pull after it has brought it back. The editor reads those
+    // tables (another room, what was there before), so it waits for them:
+    // going on sooner would show the plan as it was before the save, and a
+    // save of that would undo the first. False: it has not come yet.
+    private suspend fun landed(there: () -> Boolean): Boolean =
+        Journey.alone || withTimeoutOrNull(LANDS) { while (!there()) delay(100); true } == true
+    private fun shows(e: FloorEdit): Boolean =
+        saved(e.room).toSet() == e.tables.map { it.copy(name = it.name.trim()) }.toSet() && standing(e.room).toSet() == e.elements.toSet() &&
+            floor().tables.none { it.table.id in e.removed }
+    // Saved, but this till does not show it yet. The plan is closed, not left
+    // open over tables that are behind; one changed again meanwhile stays.
+    private fun behind(what: String) {
+        state.update { if (it?.dirty == true) it else null }
+        Toaster.say("$what This till shows it after its next sync.")
+    }
 
     fun open(room: String?) {
         val r = room ?: floor().zones.firstOrNull() ?: "Main"
@@ -218,6 +241,7 @@ class FloorEditing(
         scope.launch {
             val out = service.saveFloor(e.room, e.tables, e.removed, e.elements, e.removedElements, approver)
             val need = out.exceptionOrNull() as? NeedsApproval
+            val here = out.isFailure || landed { shows(e) }
             state.update { now ->
                 when {
                     now == null -> null
@@ -230,7 +254,7 @@ class FloorEditing(
                 }
             }
             when {
-                out.isSuccess -> Toaster.say("Plan saved")
+                out.isSuccess -> if (here) Toaster.say("Plan saved") else behind("Plan saved.")
                 need != null -> approvals.ask(need.permission, need.what) { save(it) }
                 else -> Toaster.say(out.exceptionOrNull()?.message)
             }
@@ -240,16 +264,20 @@ class FloorEditing(
     // Every table of the room takes the new name. A room with nothing saved in it is only renamed here.
     fun rename(to: String, approver: StaffMember? = null) {
         val e = state.value ?: return
+        if (e.saving) return
         val called = to.trim().take(30)
         if (called.isEmpty()) { Toaster.say("Give the room a name."); return }
         if (called == e.room) return
         if (rooms(e).any { it != e.room && it.equals(called, ignoreCase = true) }) { Toaster.say("There is already a room of that name."); return }
         if (e.room !in floor().zones) { state.value = e.copy(room = called, made = e.made - e.room + called); return }
+        state.value = e.copy(saving = true)
         scope.launch {
             val out = service.renameRoom(e.room, called, approver)
             val need = out.exceptionOrNull() as? NeedsApproval
+            val here = out.isFailure || landed { called in floor().zones && e.room !in floor().zones }
+            state.update { it?.copy(saving = false, room = if (out.isSuccess) called else it.room) }
             when {
-                out.isSuccess -> state.update { it?.copy(room = called) }
+                out.isSuccess -> if (!here) behind("Room renamed.")
                 need != null -> approvals.ask(need.permission, need.what) { rename(to, it) }
                 else -> Toaster.say(out.exceptionOrNull()?.message)
             }
@@ -261,6 +289,7 @@ class FloorEditing(
 
     fun removeRoom(approver: StaffMember? = null) {
         val e = state.value ?: return
+        if (e.saving) return
         val left = { rooms(e).filter { it != e.room } }
         // a room with nothing saved in it is only here: it is let go
         if (e.room !in floor().zones) {
@@ -269,10 +298,14 @@ class FloorEditing(
             return
         }
         if (openIn(e).isNotEmpty()) { Toaster.say("${e.room} has tables with an open order. Pay them, or move them, first."); return }
+        state.value = e.copy(saving = true)
         scope.launch {
             val out = service.removeRoom(e.room, approver)
             val need = out.exceptionOrNull() as? NeedsApproval
+            val here = out.isFailure || landed { e.room !in floor().zones }
+            state.update { it?.copy(saving = false) }
             when {
+                out.isSuccess && !here -> { state.value = null; behind("${e.room} removed.") }
                 out.isSuccess -> {
                     val next = left().firstOrNull() ?: "Main"
                     state.value = plan(next, (e.made - e.room).let { m -> if (next in floor().zones || next in m) m else m + next })
@@ -294,7 +327,8 @@ fun FloorEditor(plan: FloorEditing, e: FloorEdit) {
     var removing by remember { mutableStateOf(false) }
     // what was asked for while the plan had changes not saved: done once they are let go
     var leaving by remember { mutableStateOf<(() -> Unit)?>(null) }
-    val careful = { then: () -> Unit -> if (e.dirty) leaving = then else then() }
+    // not while a save is on its way: the plan it is for has to be there when it is answered
+    val careful = { then: () -> Unit -> if (e.saving) Toaster.say("The plan is being saved. One moment.") else if (e.dirty) leaving = then else then() }
     val picked = e.tables.firstOrNull { it.id == e.selected }
     val piece = e.elements.firstOrNull { it.id == e.selected }
     val rooms = plan.rooms(e)
