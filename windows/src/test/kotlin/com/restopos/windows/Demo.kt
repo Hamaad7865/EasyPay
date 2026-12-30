@@ -13,14 +13,14 @@ import java.io.File
 
 // A till of its own for a test: a new folder, the made-up shop or restaurant in it, and no server at all.
 object Demo {
-    private const val NOWHERE = "http://127.0.0.1:9"
-    fun till(name: String, restaurant: Boolean? = null, plan: String? = null, deposits: Boolean = false, accounts: Boolean = false, setup: Boolean = false, more: suspend (Injector) -> Unit = {}): Context {
+    const val NOWHERE = "http://127.0.0.1:9"
+    fun till(name: String, restaurant: Boolean? = null, plan: String? = null, deposits: Boolean = false, accounts: Boolean = false, setup: Boolean = false, server: String = NOWHERE, more: suspend (Injector) -> Unit = {}): Context {
         val home = File(System.getProperty("easypay.data") ?: "build/test-data", name + "-" + System.nanoTime()).apply { mkdirs(); deleteOnExit() }
         val context = Context(home)
         WindowsPrinters.keepIn(context.filesDir)
         val parts = TillParts.of(context).apply {
-            tell(AuthClient::class.java) { AuthClient(context, NOWHERE) }
-            tell(ApiClient::class.java) { ApiClient(NOWHERE, get<AuthClient>(), BuildConfig.VERSION_CODE) }
+            tell(AuthClient::class.java) { AuthClient(context, server) }
+            tell(ApiClient::class.java) { ApiClient(server, get<AuthClient>(), BuildConfig.VERSION_CODE) }
             tell(MailClient::class.java) { MailClient(NOWHERE) }
         }
         Injector.main = parts

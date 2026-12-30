@@ -31,8 +31,8 @@ import com.restopos.feature.auth.SetupField
 
 // A restaurant's tables: a line a room, its name, how many tables and the
 // seats at each. The tablet numbers them on from the store's last table and
-// lays each room out in rows (TableLayout); the plan is drawn afterwards in
-// the back office.
+// lays each room out in rows (TableLayout); the plan is drawn afterwards
+// with Edit plan, on Tables, or in the back office.
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun TablesStep(vm: SetupViewModel, facts: SetupFacts, next: () -> Unit) {
@@ -93,6 +93,6 @@ internal fun TablesStep(vm: SetupViewModel, facts: SetupFacts, next: () -> Unit)
         }
         QuietLink("Add a room", enabled = !busy) { vm.lines.value = vm.lines.value + RoomLine(Uuid7.next()) }
         if (numbered != null) T("They will be numbered  $numbered", 14.sp, 600, V.BlueText, lines = 3, height = 20.sp)
-        if (!com.restopos.core.data.Journey.alone) T("They can be moved, renamed and given other shapes in the back office, under Tables.", 13.sp, 500, V.Text3, lines = 2)
+        T("They can be moved, renamed and given other shapes afterwards: on Tables, tap Edit plan.", 13.sp, 500, V.Text3, lines = 2)
     }
 }
