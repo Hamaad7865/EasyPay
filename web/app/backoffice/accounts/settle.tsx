@@ -18,6 +18,7 @@ export function SettlePanel({ customer, name, from, payment, docs, types, decima
   docs: SettleDoc[]; types: { id: string; name: string }[]; decimals: number; quiet?: boolean;
 }) {
   const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false); // the button is in the panel's foot, outside the form: it is told
   const [on, setOn] = useState<Set<string>>(new Set(docs.map((d) => d.id)));
   const [typed, setTyped] = useState<string | null>(null);
   const rs = (cents: number) => "Rs " + (cents / 100).toLocaleString("en-US", { minimumFractionDigits: decimals, maximumFractionDigits: decimals });
@@ -51,16 +52,23 @@ export function SettlePanel({ customer, name, from, payment, docs, types, decima
         onClose={() => setOpen(false)}
         foot={(close) => (
           <>
-            <Submit form="settle-form" disabled={wrong !== null}>{wrong || cents === null ? "Settle" : `Settle ${rs(cents)}`}</Submit>
+            <Submit form="settle-form" busy={busy} disabled={wrong !== null}>{wrong || cents === null ? "Settle" : `Settle ${rs(cents)}`}</Submit>
             <button type="button" className="btn-quiet" onClick={close}>Cancel</button>
           </>
         )}
       >
         <form
           id="settle-form"
-          action={settle}
+          action={async (f) => {
+            try {
+              await settle(f);
+            } finally {
+              setBusy(false);
+            }
+          }}
           onSubmit={(e) => {
-            if (wrong || !window.confirm(`Record ${rs(cents!)} received from ${name}? It cannot be undone here.`)) e.preventDefault();
+            if (wrong || !window.confirm(`Record ${rs(cents!)} received from ${name}? It cannot be undone here.`)) return e.preventDefault();
+            setBusy(true);
           }}
         >
           <input type="hidden" name="customer" value={customer} />
@@ -98,7 +106,7 @@ export function SettlePanel({ customer, name, from, payment, docs, types, decima
             Reference
             <input name="reference" maxLength={120} placeholder="Bank reference, cheque number…" />
           </label>
-          <p className="muted">It is dated today, shows on the statement and in the Sales journal, and is in no till&apos;s drawer or day closing. Cash put in a till is taken on the till instead.</p>
+          <p className="muted">It is dated today, shows in the Sales journal, and is in no till&apos;s drawer or day closing. Cash put in a till is taken on the till instead.</p>
         </form>
       </Drawer>
     </>

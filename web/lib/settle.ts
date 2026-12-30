@@ -22,7 +22,7 @@ export type Settle = {
 };
 export type Settled = { replayed: boolean; number: string | null; amount: number; papers: number; left: number };
 
-const CHANGED = "What this customer owes has changed since you opened this. Nothing was recorded. Look at the figures again.";
+const CHANGED = "What this customer owes has changed since you opened this. This payment was not recorded. Look at the figures again.";
 // money that stands for something else is no way to pay an account (as push_account_pay)
 export const REAL_KINDS = ["cash", "card", "wallet", "qr", "other"];
 
