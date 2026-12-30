@@ -57,8 +57,9 @@ object Program {
         val me = ProcessHandle.current()
         // the program is two processes, the one Windows started and the till within it, and both hold its files
         val both = listOf(me.pid()) + listOfNotNull(me.parent().orElse(null)?.takeIf { it.info().command().orElse("").equals(old, true) }?.pid())
+        // (.\: some computers are set never to look for a program in the folder they are in)
         // names go by the environment, not in the script: a folder may be called anything, in any alphabet
-        ProcessBuilder(System.getenv("ComSpec") ?: "cmd.exe", "/d", "/c", script.name).directory(script.parentFile).apply {
+        ProcessBuilder(System.getenv("ComSpec") ?: "cmd.exe", "/d", "/c", ".\\" + script.name).directory(script.parentFile).apply {
             environment().apply {
                 remove("_JPACKAGE_LAUNCHER") // the launcher's own note to itself, not for the next one
                 put("TILL_MSI", file.path); put("TILL_LOG", File(home, "update.log").path); put("TILL_SAID", said.path)
