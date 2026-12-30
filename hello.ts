@@ -5,6 +5,7 @@ import { createRemoteJWKSet, jwtVerify } from "jose";
 import { deployed, newest, published, publishedWindows, releasesOf, stale, windowsFile, type Till, type WindowsTill } from "./till-release";
 import { otherStock, push, transfersOf } from "./till-transfers";
 import type { Db } from "./web/lib/stock-between";
+import { redeemTillCode } from "./web/lib/till-codes";
 
 // Till API (Neon Functions). Contract enforced:
 // - JWT comes from Neon Auth (Better Auth). No custom claims.
@@ -208,6 +209,23 @@ export async function asTenant<T>(tenantId: string, fn: (q: (text: string, param
     await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantId]);
     const q = (text: string, params?: unknown[]) => client.query(text, params);
     const out = await fn(q as never);
+    await client.query("COMMIT");
+    return out;
+  } catch (e) {
+    try { await client.query("ROLLBACK"); } catch { /* already closed */ }
+    throw e;
+  } finally {
+    client.release();
+  }
+}
+
+// Runs fn in one transaction as the owner, for what is asked before there is a
+// tenant to be: a till being set up with a code.
+async function asOwner<T>(fn: (db: Db) => Promise<T>): Promise<T> {
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const out = await fn(client);
     await client.query("COMMIT");
     return out;
   } catch (e) {
@@ -498,9 +516,10 @@ app.post("/devices/redeem", async (c) => {
   if (await wasRemoved(deviceId)) return c.json(REMOVED, 409);
   let r: Redeemed | undefined;
   try {
-    r = (await pool.query(`select redeem_tablet_code($1, $2::uuid, $3, $4, $5, $6::uuid, $7) as r`, [
-      code, deviceId, tablet, typeof body.name === "string" ? body.name : null, typeof body.appVersion === "string" ? body.appVersion : null, mustBe, platformOf(body),
-    ])).rows[0]?.r;
+    r = await asOwner((db) => redeemTillCode(db, {
+      code, device: deviceId, tablet, must: mustBe, platform: platformOf(body),
+      name: typeof body.name === "string" ? body.name : null, app: typeof body.appVersion === "string" ? body.appVersion : null,
+    }));
   } catch (err) {
     console.error("code not checked:", (err as Error).message);
     return c.json({ error: "The code could not be checked just now. Try again in a moment." }, 503);

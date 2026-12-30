@@ -10,6 +10,7 @@ import { adminMessage, PREMIUM_MRA, requirePlatformAdmin } from "@/lib/platform"
 import { asMra, mraNotice, type ChecklistLine } from "@/lib/mra";
 import { loginForRestaurant, passwordProblem, removeLogin, setLoginPassword } from "@/lib/platform-auth";
 import { storeLines } from "@/lib/store-lines";
+import { newTillCode, replaceTillCode, setStorePlatform as storePlatform } from "@/lib/till-codes";
 import { asTillPlatform, PLATFORM_WORDS } from "@/lib/till-platform";
 import { AS_COOKIE, AS_PATH, adminInside } from "@/lib/tenant";
 import type { StoresAnswer } from "./many-stores";
@@ -353,7 +354,7 @@ async function setStorePlatform(formData: FormData) {
   const owned = await db().query(`select name from stores where id = $1 and tenant_id = $2 and deleted_at is null`, [storeId, tenantId]);
   if (!owned.rowCount) back(tenantId, "error", "That store does not exist.");
   try {
-    await db().query(`select platform.set_store_platform($1, $2, $3)`, [adminId, storeId, platform]);
+    await withOwner((c) => storePlatform(c, adminId, storeId, platform));
   } catch (e) {
     back(tenantId, "error", adminMessage(e));
   }
@@ -413,7 +414,7 @@ async function addTablet(_was: CodeAnswer, formData: FormData): Promise<CodeAnsw
   const owned = await db().query(`select name from stores where id = $1 and tenant_id = $2 and deleted_at is null`, [storeId, tenantId]);
   if (!owned.rowCount) return { error: "That store does not exist." };
   try {
-    const made = (await db().query(`select platform.tablet_code_add($1, $2, $3) as r`, [adminId, storeId, platform])).rows[0].r as { id: string; code: string };
+    const made = await withOwner((c) => newTillCode(c, adminId, storeId, platform));
     revalidatePath(`/admin/tenants/${tenantId}`);
     return { id: made.id, code: made.code, platform, what: `Code for a new ${PLATFORM_WORDS[platform]} till in ${owned.rows[0].name}` };
   } catch (e) {
@@ -433,7 +434,7 @@ async function moveTablet(_was: CodeAnswer, formData: FormData): Promise<CodeAns
   const owned = await db().query(`select name, code from pos_devices where id = $1 and tenant_id = $2`, [deviceId, tenantId]);
   if (!owned.rowCount) return { error: "That till does not exist." };
   try {
-    const made = (await db().query(`select platform.tablet_code_move($1, $2, $3) as r`, [adminId, deviceId, platform])).rows[0].r as { id: string; code: string };
+    const made = await withOwner((c) => replaceTillCode(c, adminId, deviceId, platform));
     revalidatePath(`/admin/tenants/${tenantId}`);
     return { id: made.id, code: made.code, platform, what: `Code for the ${PLATFORM_WORDS[platform]} till that replaces ${owned.rows[0].name} (${owned.rows[0].code})` };
   } catch (e) {
@@ -633,13 +634,22 @@ export default async function TenantPage({
       .then((r) => r.rows.map((x) => x.name as string)),
     pool
       .query(
-        `select a.action, a.detail, a.created_at, p.email as admin
+        // a code's line says what the code is for (0166)
+        `select a.action, a.detail || coalesce(jsonb_build_object('platform', k.platform), '{}') as detail, a.created_at, p.email as admin
            from platform.audit a left join platform.admins p on p.auth_user_id = a.admin_auth_user_id
+           left join tablet_codes k on k.tenant_id = a.tenant_id and k.id::text = a.detail->>'code_id'
           where a.tenant_id = $1 order by a.created_at desc limit 30`,
         [id],
       )
       .then((r) => r.rows as Audit[]),
-    pool.query(`select platform.tablet_codes($1) as r`, [id]).then((r) => (r.rows[0]?.r ?? []) as TabletCode[]),
+    pool
+      .query(
+        `select x || jsonb_build_object('platform', k.platform) as code
+           from jsonb_array_elements(platform.tablet_codes($1)) with ordinality as l(x, n)
+           join tablet_codes k on k.id = (x->>'id')::uuid order by l.n`,
+        [id],
+      )
+      .then((r) => r.rows.map((x) => x.code as TabletCode)),
     pool
       .query(
         `select platform.is_setting_up($1) as "settingUp",

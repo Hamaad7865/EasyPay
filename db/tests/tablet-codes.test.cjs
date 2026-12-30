@@ -5,6 +5,7 @@
 const crypto = require('crypto');
 const { Client } = require('pg');
 const devguard = require('./require-dev.cjs');
+const { code } = require('./page.cjs');
 
 let failures = 0;
 function check(name, cond, extra) {
@@ -140,50 +141,52 @@ function check(name, cond, extra) {
       await c.query(`select platform.set_device_active($1, $2, true)`, [admin, dev1]);
     }
 
-    // P: a code is for an Android tablet or for a Windows computer (0166).
+    // P: a code is for an Android tablet or for a Windows computer (0166, web/lib/till-codes.ts).
     // Taken back at its end: what follows counts the codes there are.
     {
       await c.query('SAVEPOINT platforms');
-      const addFor = async (platform) => (await one(`select platform.tablet_code_add($1, $2, $3) as r`, [admin, store, platform])).r;
-      const redeemOn = async (code, device, tablet, platform) => (await one(`select redeem_tablet_code($1, $2, $3, null, '52', null, $4) as r`, [code, device, tablet, platform])).r;
+      const lib = code(c, { tenantId: tid, employeeId: owner, mode: 'restaurant' }, 'lib/till-codes.ts');
+      const refused = async (fn) => {
+        await c.query('SAVEPOINT refused');
+        try { await fn(); await c.query('RELEASE SAVEPOINT refused'); return null; } catch (e) { await c.query('ROLLBACK TO SAVEPOINT refused'); return e; }
+      };
+      const redeemOn = (typed, device, tablet, platform) => lib.redeemTillCode(c, { code: typed, device, tablet, platform, name: null, app: '53', must: null });
       const runsOn = async (dev) => (await one(`select platform from pos_devices where id = $1`, [dev])).platform;
       const codeOn = async (id) => (await one(`select platform from tablet_codes where id = $1`, [id])).platform;
       check('P1 what was set up with nothing said is an Android till', (await runsOn(dev1)) === 'android');
-      const forWin = await addFor('windows');
+      const forWin = await lib.newTillCode(c, admin, store, 'windows');
       const pc = crypto.randomUUID();
-      const tab = await redeem(forWin.code, crypto.randomUUID(), 'tablet-p');
-      check('P2 a Windows code is refused to a tablet, which says nothing of itself, and is still to use', tab.ok === false && tab.why === 'wrong-platform' && tab.platform === 'windows' && (await one(`select used_at from tablet_codes where id = $1`, [forWin.id])).used_at === null, JSON.stringify(tab));
+      const tab = await redeemOn(' ' + forWin.code.toLowerCase(), crypto.randomUUID(), 'tablet-p', 'android');
+      check('P2 a Windows code is refused to a tablet, and is still to use', tab.ok === false && tab.why === 'wrong-platform' && tab.platform === 'windows' && (await one(`select used_at from tablet_codes where id = $1`, [forWin.id])).used_at === null, JSON.stringify(tab));
       const win = await redeemOn(forWin.code, pc, 'pc-p', 'windows');
       check('P2 and sets a Windows computer up, as a Windows till', win.ok === true && (await runsOn(pc)) === 'windows', JSON.stringify({ ...win, key: undefined }));
       check('P2 which may ask again', (await redeemOn(forWin.code, pc, 'pc-p', 'windows')).ok === true);
-      const forTab = await addFor('android');
+      check('P2 and another asker is told it is used, whatever it runs on', (await redeemOn(forWin.code, crypto.randomUUID(), 'tablet-z', 'android')).why === 'used');
+      check('P2 a code that is not one of ours is still that', (await redeemOn('AAAA-BBBB-CCCC', crypto.randomUUID(), 'pc-z', 'windows')).why === 'bad-code');
+      const forTab = await lib.newTillCode(c, admin, store, 'android');
       const no = await redeemOn(forTab.code, crypto.randomUUID(), 'pc-q', 'windows');
       check('P3 an Android code is refused to a Windows computer', no.ok === false && no.why === 'wrong-platform' && no.platform === 'android', JSON.stringify(no));
-      let e = await failsWith(`select platform.tablet_code_add($1, $2, 'ios')`, [admin, store]);
-      check('P4 there are only the two', e && /bad-platform/.test(e.message), e && e.message);
+      let e = await refused(() => lib.newTillCode(c, admin, store, 'ios'));
+      check('P4 there are only the two', e && /tablet_codes_platform_check/.test(e.message), e && e.message);
+      e = await refused(() => lib.newTillCode(c, stranger, store, 'windows'));
+      check('P4 and only a platform admin makes a code', e && /not-a-platform-admin/.test(e.message), e && e.message);
 
       // what a branch's tills run on
-      await c.query(`select platform.set_store_platform($1, $2, 'windows')`, [admin, store]);
-      check('P5 a code made with nothing said is what the branch is on', (await codeOn((await add(admin, store)).id)) === 'windows');
-      check('P5 and one said is what was said', (await codeOn((await addFor('android')).id)) === 'android');
-      check('P5 the tills it has stay what they are', (await runsOn(dev1)) === 'android' && (await runsOn(pc)) === 'windows');
-      await c.query(`select platform.set_store_platform($1, $2, 'windows')`, [admin, store]);
+      await lib.setStorePlatform(c, admin, store, 'windows');
+      check('P5 the branch is on it, and the tills it has stay what they are', (await one(`select till_platform as p from stores where id = $1`, [store])).p === 'windows' && (await runsOn(dev1)) === 'android' && (await runsOn(pc)) === 'windows');
+      await lib.setStorePlatform(c, admin, store, 'windows');
       const said = await one(`select count(*)::int as n, min(detail->>'to') as t from platform.audit where tenant_id = $1 and action = 'store.platform'`, [tid]);
       check('P5 the change is written down, once', said.n === 1 && said.t === 'windows', JSON.stringify(said));
-      e = await failsWith(`select platform.set_store_platform($1, $2, 'android')`, [stranger, store]);
+      e = await refused(() => lib.setStorePlatform(c, stranger, store, 'android'));
       check('P6 only a platform admin changes it', e && /not-a-platform-admin/.test(e.message), e && e.message);
-      e = await failsWith(`select platform.set_store_platform($1, $2, 'android')`, [admin, crypto.randomUUID()]);
+      e = await refused(() => lib.setStorePlatform(c, admin, crypto.randomUUID(), 'android'));
       check('P6 and only a branch that is there', e && /unknown-store/.test(e.message), e && e.message);
 
       // a till moved from one to the other
-      const same = (await one(`select platform.tablet_code_move($1, $2) as r`, [admin, dev1])).r;
-      check('P7 a replacement with nothing said is what the till is, not what the branch is', (await codeOn(same.id)) === 'android');
-      const over = (await one(`select platform.tablet_code_move($1, $2, 'windows') as r`, [admin, dev1])).r;
-      check('P7 the till stays what it is until its code is used', (await runsOn(dev1)) === 'android');
+      const over = await lib.replaceTillCode(c, admin, dev1, 'windows');
+      check('P7 the till stays what it is until its code is used', (await codeOn(over.id)) === 'windows' && (await runsOn(dev1)) === 'android');
       const moved = await redeemOn(over.code, crypto.randomUUID(), 'pc-r', 'windows');
       check('P7 then it is a Windows till, the same one', moved.ok === true && moved.device_id === dev1 && (await runsOn(dev1)) === 'windows', JSON.stringify({ ...moved, key: undefined }));
-      const listed = (await states()).find((x) => x.id === over.id);
-      check('P8 the list says what each code is for', listed && listed.platform === 'windows', JSON.stringify(listed));
       await c.query('ROLLBACK TO SAVEPOINT platforms');
     }
 

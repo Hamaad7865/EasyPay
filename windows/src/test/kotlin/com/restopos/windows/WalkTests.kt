@@ -61,7 +61,7 @@ class RestaurantPagesTest {
     @Test fun pages() { Hand.at(Walk.till("rest2", true), "restaurant-pages") {
         openTheDay()
         click(45f, 39f); wait(); wheel(150f, 600f, 20f); shot("menu"); back()
-        listOf("Quick sale", "Takeaway", "Kitchen", "Bookings", "Orders", "Receipts").forEach { tap(it, first = true); wait(400); shot(it) }
+        listOf("Quick sale", "Board", "Kitchen", "Bookings", "Orders", "Receipts").forEach { tap(it, first = true); wait(400); shot(it) }
         listOf("Today’s sales", "Reports", "Customers", "Cash drawer").forEach { menu(it); shot("menu-$it") }
         menu("Settings"); assertEquals(listOf("This till", "Notifications", "Cash drawer", "Reports", "Payments", "Taxes", "Discounts", "Staff", "Roles", "Receipt", "Loyalty", "Printers", "Scanners", "Display", "Support", "Help"), settings())
     } }
@@ -150,7 +150,7 @@ class MorePagesTest {
         openTheDay()
         menu("Menu & stock"); shot("menu-stock"); menu("Reports"); shot("reports")
         tap("Bookings"); tap("New booking"); wait(500); shot("booking"); back()
-        tap("Takeaway"); tap("New takeaway"); wait(500); shot("takeaway"); back()
+        tap("Board"); tap("New takeaway"); wait(500); shot("takeaway"); back()
         tap("Tables"); tap("1"); tap("2", first = false); wait(500); shot("order")
         tap("Ceramic mug, Blue".let { "Cotton scarf, Red" }); tap("Denim jacket, M"); tap("Split"); wait(600); shot("split")
     }

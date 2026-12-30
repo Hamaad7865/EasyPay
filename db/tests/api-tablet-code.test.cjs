@@ -66,7 +66,8 @@ function check(name, cond, extra) {
     check('C2 the key before it opens nothing', (await pulls(device, r.json.syncKey)).status === 401 && (await pulls(device, again.json.syncKey)).status === 200);
 
     // C2b a code is for a tablet or for a Windows computer (0166)
-    const forWin = (await q1(`select tablet_code_make($1, $2, null, 'windows') as r`, [tid, store])).r;
+    const forWin = await make();
+    await c.query(`update tablet_codes set platform = 'windows' where id = $1`, [forWin.id]);
     const onTablet = await call('POST', '/devices/redeem', null, { code: forWin.code, deviceId: crypto.randomUUID(), tablet: 'tablet-w' });
     check('C2b a tablet is told a Windows code is not for it', onTablet.status === 409 && onTablet.json.why === 'wrong-platform' && /for a Windows till/.test(onTablet.json.error), onTablet.status + ' ' + onTablet.text.slice(0, 140));
     const pc = crypto.randomUUID();

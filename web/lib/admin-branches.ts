@@ -1,4 +1,5 @@
 import { PLACE_STORES } from "./store-lines";
+import { setStorePlatform } from "./till-codes";
 import type { Db } from "./stock-between";
 import type { TillPlatform } from "./till-platform";
 
@@ -15,7 +16,7 @@ export const MOST_STORES = 100;
 // One store, and what its tills run on (0166).
 export async function addStore(c: Db, admin: string, tenant: string, s: { name: string; code: string }, platform: TillPlatform = "android"): Promise<string> {
   const id = (await c.query(`select platform.add_store($1, $2, $3, $4) as id`, [admin, tenant, s.name, s.code])).rows[0].id as string;
-  await c.query(`select platform.set_store_platform($1, $2, $3)`, [admin, id, platform]);
+  await setStorePlatform(c, admin, id, platform);
   return id;
 }
 

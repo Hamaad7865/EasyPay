@@ -3,6 +3,7 @@ import { redirect } from "next/navigation";
 import { db, everyBranch, withOwner, withTenant } from "@/lib/db";
 import { hashPin, isPin } from "@/lib/pin";
 import { adminMessage, requirePlatformAdmin } from "@/lib/platform";
+import { setStorePlatform } from "@/lib/till-codes";
 import { asTillPlatform } from "@/lib/till-platform";
 import { loginForRestaurant, passwordProblem, removeLogin } from "@/lib/platform-auth";
 import { one, type Search, startOf } from "../backoffice/ui";
@@ -56,7 +57,7 @@ async function createTenant(formData: FormData) {
         plan,
         type,
       ])).rows[0].r as { tenant_id: string; store_id: string; employee_id: string };
-      await c.query(`select platform.set_store_platform($1, $2, $3)`, [admin.userId, r.store_id, platform]);
+      await setStorePlatform(c, admin.userId, r.store_id, platform);
       return r;
     });
     tenantId = made.tenant_id;
