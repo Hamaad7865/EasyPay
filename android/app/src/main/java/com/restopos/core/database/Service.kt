@@ -31,6 +31,9 @@ data class KdsTicketEntity(
     // when a takeaway is picked up, as the paper says it ("PICK UP 18:30"):
     // the time the order had when this ticket was sent (Pickup.says)
     val pickup: String? = null,
+    // when the food of a table or a quick sale was brought to the guest
+    // (OrderTrack); a takeaway's leaves with its order, by the board
+    val served_at: Long? = null,
 )
 
 // One kitchen screen's part of a kitchen ticket (server 0086): the lines of
@@ -122,8 +125,29 @@ interface ServiceDao {
     @Query("SELECT COUNT(*) FROM kds_tickets WHERE bumped_at IS NOT NULL AND bumped_at > :since")
     fun bumpedCount(since: Long): Flow<Int>
 
-    @Query("UPDATE kds_tickets SET bumped_at = :at WHERE id = :id")
+    // recalled, it is not served either
+    @Query("UPDATE kds_tickets SET bumped_at = :at, served_at = NULL WHERE id = :id")
     suspend fun setBumped(id: String, at: Long?)
+
+    // ---- the food on its way to the guest (OrderTrack) ----
+    @Query("UPDATE kds_tickets SET served_at = :at WHERE id IN (:ids) AND bumped_at IS NOT NULL AND served_at IS NULL")
+    suspend fun setServed(ids: List<String>, at: Long)
+
+    // an order paid in full: what was ready has been handed over
+    @Query("UPDATE kds_tickets SET served_at = :at WHERE ticket_id = :ticket AND bumped_at IS NOT NULL AND served_at IS NULL")
+    suspend fun servedWith(ticket: String, at: Long)
+
+    @Query("SELECT * FROM kds_tickets WHERE served_at IS NULL AND created_at > :since ORDER BY created_at")
+    fun unserved(since: Long): Flow<List<KdsTicketEntity>>
+
+    @Query(
+        """SELECT l.* FROM kds_tickets k JOIN ticket_lines l ON l.kds_id = k.id
+           WHERE k.served_at IS NULL AND k.created_at > :since AND l.voided_at IS NULL AND l.deleted_at IS NULL ORDER BY l.rowid""",
+    )
+    fun unservedLines(since: Long): Flow<List<TicketLineEntity>>
+
+    @Query("SELECT * FROM tickets WHERE deleted_at IS NULL AND id IN (SELECT ticket_id FROM kds_tickets WHERE served_at IS NULL AND created_at > :since)")
+    fun unservedOrders(since: Long): Flow<List<TicketEntity>>
 
     // the order's kitchen tickets still at work: not bumped, with something on
     // them still to make (one whose every line was voided is not shown, and

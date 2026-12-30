@@ -46,4 +46,9 @@ class MigrationsTest {
         val parent = run.indexOfFirst { it == "ALTER TABLE `categories` ADD COLUMN `parent_id` TEXT" }
         assertTrue("$run", parent >= 0 && reset > parent)
     }
+
+    // what the kitchen finished before the update is not shown as waiting to be served
+    @Test fun a_till_on_39_starts_with_nothing_waiting_to_be_served() {
+        assertEquals(listOf("ALTER TABLE `kds_tickets` ADD COLUMN `served_at` INTEGER", "UPDATE `kds_tickets` SET `served_at` = `bumped_at`"), said(39))
+    }
 }

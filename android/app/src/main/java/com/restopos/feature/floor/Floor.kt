@@ -116,7 +116,10 @@ import kotlin.math.sin
 
 // A table as the floor shows it: free, seated, waiting for its bill, or held
 // for a booking.
-data class TableUi(val table: TableEntity, val status: String, val order: OrderInfo?, val booking: BookingEntity?)
+data class TableUi(val table: TableEntity, val status: String, val order: OrderInfo?, val booking: BookingEntity?, val sends: List<com.restopos.core.data.Send> = emptyList()) {
+    // the kitchen has finished something for this table that nobody has brought yet
+    val food: Boolean get() = sends.any { it.ready }
+}
 
 data class FloorUi(
     val ready: Boolean = false,
@@ -138,6 +141,7 @@ class FloorViewModel @Inject constructor(
     private val orderOps: OrderOps,
     private val approvals: Approvals,
     private val guestBook: com.restopos.core.guest.GuestBook,
+    private val kitchen: com.restopos.core.data.Kitchen,
 ) : ViewModel() {
     // orders guests sent from the codes on their tables, waiting for an answer (core/guest)
     val guests: StateFlow<List<com.restopos.core.guest.GuestShown>> =
@@ -192,6 +196,9 @@ class FloorViewModel @Inject constructor(
                 waiting.take(3),
                 elements,
             )
+        }.combine(service.sends(store)) { ui, sends ->
+            val of = sends.groupBy { it.ticket.id }
+            ui.copy(tables = ui.tables.map { t -> t.order?.let { o -> of[o.id]?.let { t.copy(sends = it) } } ?: t })
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), FloorUi())
 
@@ -214,6 +221,17 @@ class FloorViewModel @Inject constructor(
             },
             onFailure = { Toaster.say(it.message) },
         )
+    }
+
+    // The food was brought to the table; or, where the kitchen only prints and
+    // cannot say so itself, it is up.
+    fun served(t: TableUi) = viewModelScope.launch {
+        kitchen.served(t.sends.filter { it.ready }.map { it.id })
+        Toaster.say("${tableLabel(t.table.name)} · served")
+    }
+    fun foodReady(t: TableUi) = viewModelScope.launch {
+        t.sends.filter { !it.ready }.forEach { kitchen.bump(it.id, quiet = true) }
+        Toaster.say("${tableLabel(t.table.name)} · food is ready")
     }
 
     fun open(order: OrderInfo, then: () -> Unit) = viewModelScope.launch {
@@ -658,6 +676,14 @@ private fun TableView(t: TableUi, w: Dp, h: Dp, k: Float, selected: Boolean, min
                 contentAlignment = Alignment.Center,
             ) { T("${mins}m", 11.sp, 800, if (late) Color.White else V.On) }
         }
+        // the kitchen has its food up: said on the table until it is served
+        if (t.food) {
+            Box(
+                Modifier.align(Alignment.BottomCenter).offset(y = 11.dp).graphicsLayer { rotationZ = -turn }.height(23.dp).clip(RoundedCornerShape(12.dp))
+                    .background(V.Green).padding(horizontal = 9.dp),
+                contentAlignment = Alignment.Center,
+            ) { T("Ready", 11.sp, 800, V.GreenInk) }
+        }
     }
 }
 
@@ -687,6 +713,7 @@ private fun ColumnScope.Overview(ui: FloorUi, now: Long, vm: FloorViewModel, onO
             val bill = o.ticket.bill_at != null
             val dine = o.table != null
             val m = minutes(o.openedAt, now)
+            val food = ui.tables.any { it.order?.id == o.id && it.food }
             Row(
                 Modifier.fillMaxWidth().heightIn(min = 62.dp).clip(RoundedCornerShape(12.dp))
                     .clickable { if (o.table != null) vm.show(o.table) else vm.open(o, onOrder) }.padding(10.dp),
@@ -704,7 +731,7 @@ private fun ColumnScope.Overview(ui: FloorUi, now: Long, vm: FloorViewModel, onO
                 }
                 Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     T(Money.format(o.due), 15.sp, 800)
-                    T(if (bill) L.billAsked else "$m min", 12.sp, 700, if (bill) V.AmberText else if (m >= 60) V.RedText else V.Text2)
+                    T(if (food) "Food ready" else if (bill) L.billAsked else "$m min", 12.sp, 700, if (food) V.GreenText else if (bill) V.AmberText else if (m >= 60) V.RedText else V.Text2)
                 }
             }
         }
@@ -828,6 +855,8 @@ private fun ColumnScope.Picked(t: TableUi, now: Long, vm: FloorViewModel, assign
                     Gap()
                     T(Money.format(o.due), 26.sp, 800, spacing = (-0.5).sp)
                 }
+                if (t.food) VBtn("Food served", Modifier.fillMaxWidth(), V.GreenWash, V.GreenText, weight = 800) { vm.served(t) }
+                else if (t.sends.isNotEmpty()) VBtn("Food is ready", Modifier.fillMaxWidth()) { vm.foodReady(t) }
                 if (o.lines.isEmpty()) {
                     VBtn("Free the table", Modifier.fillMaxWidth()) { vm.free(o) }
                 } else if (o.paid) {

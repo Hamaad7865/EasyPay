@@ -185,28 +185,49 @@ class Kitchen @Inject constructor(
     }
 
     private val _ready = MutableSharedFlow<String>(extraBufferCapacity = 16)
-    // A takeaway or delivery the kitchen has just finished: what it is called
-    // ("A-12"). The till says so with a sound, whichever of its screens is
-    // open, and counts it on the Takeaway key until it is handed over.
+    // Food the kitchen has just finished, in words ("Table 5: food is ready").
+    // The till says so with a sound, whichever of its screens is open, and
+    // counts it on the Board key until it is served or handed over.
     val ready: SharedFlow<String> = _ready
 
     // The ticket leaves this till's screen; a takeaway whose last ticket it
-    // was is marked ready.
-    private suspend fun done(kdsId: String, ticketId: String) {
-        val t = db.tickets().ticket(ticketId) ?: return
+    // was is marked ready. True when the till has said so.
+    private suspend fun done(kdsId: String, ticketId: String): Boolean {
+        val t = db.tickets().ticket(ticketId) ?: return false
         if (t.stage == "kitchen" && db.service().kdsOpenFor(ticketId) == 0) {
             tickets.setStage(ticketId, "ready")
             // The sound is made here and not by whichever screen is open: a
             // till that has locked itself still hears from its kitchen
             // screens, and whoever is near it should hear that the food is up.
             com.restopos.core.common.Chime.ready()
-            _ready.tryEmit(t.order_no ?: t.name ?: "A takeaway")
+            _ready.tryEmit(OrderTrack.says("takeaway", t.order_no ?: t.name ?: "A takeaway"))
+            return true
         }
+        return false
     }
 
+    // A table's or a quick sale's ticket has been bumped: said with the same
+    // sound. Each send says so for itself, a table's drinks before its mains.
+    // Nothing is said of a ticket whose every line was voided. True when it was said.
+    private suspend fun tell(k: KdsTicketEntity): Boolean {
+        val t = db.tickets().ticket(k.ticket_id) ?: return false
+        val table = t.table_id?.let { db.tables().table(it)?.name }
+        val kind = t.dining_option_id?.let { db.ops().dining(it)?.kind } ?: if (table != null) "dine" else "counter"
+        if (OrderTrack.ownStage(kind) || t.status == "cancelled" || db.service().linesOfKds(k.id).isEmpty()) return false
+        com.restopos.core.common.Chime.ready()
+        _ready.tryEmit(OrderTrack.says(kind, table?.let { com.restopos.core.common.tableLabel(it) } ?: k.label))
+        return true
+    }
+
+    // The food is with the guest: its tickets leave the board.
+    suspend fun served(kdsIds: List<String>) = db.service().setServed(kdsIds, System.currentTimeMillis())
+
     // Bump on this till's Kitchen screen: the whole ticket is at the pass and
-    // leaves the screen, and every kitchen screen's part of it with it.
-    suspend fun bump(kdsId: String): String? {
+    // leaves the screen, and every kitchen screen's part of it with it. Marked
+    // ready on the board or on Tables (`quiet`), whoever tapped it knows. Returns what
+    // was bumped, or null when the till has already said it is ready: a second
+    // message would cover the first.
+    suspend fun bump(kdsId: String, quiet: Boolean = false): String? {
         val k = db.service().kds(kdsId) ?: return null
         val lines = db.service().linesOfKds(kdsId).map { it.id }
         val now = System.currentTimeMillis()
@@ -216,10 +237,10 @@ class Kitchen @Inject constructor(
             mark(lines, "bumped")
             owe(kdsId, WireMark(ticket = kdsId, bumped = true))
         }
-        done(kdsId, k.ticket_id)
+        val said = done(kdsId, k.ticket_id) || (!quiet && k.bumped_at == null && tell(k))
         pushNow(context)
         kick.now()
-        return k.label
+        return k.label.takeIf { !said }
     }
 
     // Bump on this till's Kitchen screen with one station picked: the card
@@ -233,7 +254,7 @@ class Kitchen @Inject constructor(
         lineIds.forEach { setDone(it, true) }
         if (db.service().partsOf(kdsId).any { it.screen_id == station }) bumpPart(kdsId, station, System.currentTimeMillis())
         val left = db.service().linesOfKds(kdsId).filter { !it.kitchen_done && it.voided_at == null && it.deleted_at == null }
-        if (left.isEmpty() && db.service().kds(kdsId)?.bumped_at == null) bump(kdsId)
+        if (left.isEmpty() && db.service().kds(kdsId)?.bumped_at == null) return bump(kdsId)
         return k.label
     }
 
@@ -253,7 +274,10 @@ class Kitchen @Inject constructor(
             all = Parts.ticketBumped(db.service().partsOf(kdsId))
             if (all) db.service().setBumped(kdsId, at)
         }
-        if (all) done(kdsId, k.ticket_id)
+        if (all) {
+            done(kdsId, k.ticket_id)
+            if (k.bumped_at == null) tell(k)
+        }
         pushNow(context)
     }
 

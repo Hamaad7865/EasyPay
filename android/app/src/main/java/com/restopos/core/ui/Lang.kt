@@ -20,6 +20,9 @@ object L {
     val tables get() = t("Tables", "Salle", "Latab")
     val quick get() = t("Quick sale", "Vente rapide", "Lavant rapid")
     val takeaway get() = t("Takeaway", "À emporter", "Pou anporte")
+    // every order on its way: tables, quick sales, takeaways and deliveries
+    val board get() = t("Board", "Suivi", "Swivi")
+    val boardTitle get() = t("Orders on their way", "Suivi des commandes", "Swivi bann komand")
     val kitchen get() = t("Kitchen", "Cuisine", "Lakwizinn")
     val bookings get() = t("Bookings", "Réserv.", "Rezervasion")
     val orders get() = t("Orders", "Commandes", "Komand")

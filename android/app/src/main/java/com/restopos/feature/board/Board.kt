@@ -24,6 +24,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -35,11 +36,17 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.restopos.core.common.Money
+import com.restopos.core.common.tableLabel
 import com.restopos.core.data.Approvals
+import com.restopos.core.data.Kitchen
+import com.restopos.core.data.LineInfo
 import com.restopos.core.data.NeedsApproval
 import com.restopos.core.data.OrderInfo
 import com.restopos.core.data.OrderOps
+import com.restopos.core.data.OrderTrack
 import com.restopos.core.data.Pickup
+import com.restopos.core.data.PosSettings
+import com.restopos.core.data.Send
 import com.restopos.core.data.ServiceRepository
 import com.restopos.core.data.StaffMember
 import com.restopos.core.data.TicketRepository
@@ -52,6 +59,8 @@ import com.restopos.core.ui.ClockSheet
 import com.restopos.core.ui.Gap
 import com.restopos.core.ui.IconKey
 import com.restopos.core.ui.L
+import com.restopos.core.ui.Seg
+import com.restopos.core.ui.SegOption
 import com.restopos.core.ui.Sheet
 import com.restopos.core.ui.SheetHead
 import com.restopos.core.ui.T
@@ -65,12 +74,12 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
@@ -80,8 +89,37 @@ import java.util.Date
 import java.util.Locale
 import javax.inject.Inject
 
-// The takeaway and delivery board: every such order from the moment it is
-// rung up until it has left, in three columns.
+// A card on the board. A takeaway or delivery is one card from the moment it
+// is rung up until it has left. A table or a quick sale has a card for what
+// the kitchen has not been sent yet, and one for each send until it is served.
+sealed interface BoardCard {
+    val key: String
+    val stage: String // new | kitchen | ready
+    val group: String // dine | counter | takeaway | delivery: the keys above the columns
+    val wanted: Long // about when the guest wants it: the soonest is on top
+
+    data class Whole(val order: OrderInfo) : BoardCard {
+        override val key get() = order.id
+        override val stage get() = order.ticket.stage ?: "new"
+        override val group get() = order.kind
+        override val wanted get() = order.ticket.due_at ?: Long.MAX_VALUE
+    }
+    data class Unsent(val order: OrderInfo) : BoardCard {
+        override val key get() = "new-" + order.id
+        override val stage get() = "new"
+        override val group get() = if (order.kind == "dine") "dine" else "counter"
+        override val wanted get() = order.openedAt
+        val lines get() = order.lines.filter { it.line.sent_to_kitchen_at == null && !it.line.paid }
+    }
+    data class Sent(val send: Send, val prep: Long) : BoardCard {
+        override val key get() = send.id
+        override val stage get() = if (send.ready) "ready" else "kitchen"
+        override val group get() = if (send.kind == "dine") "dine" else "counter"
+        override val wanted get() = send.kds.created_at + prep
+    }
+}
+
+// Every order on its way, in three columns.
 @OptIn(ExperimentalCoroutinesApi::class)
 @HiltViewModel
 class BoardViewModel @Inject constructor(
@@ -91,9 +129,25 @@ class BoardViewModel @Inject constructor(
     private val tickets: TicketRepository,
     private val orderOps: OrderOps,
     private val approvals: Approvals,
+    private val kitchen: Kitchen,
 ) : ViewModel() {
     private val store = flow { emit(session.storeId()) }
-    val orders: StateFlow<List<OrderInfo>> = store.flatMapLatest { s -> if (s == null) flowOf(emptyList()) else service.orders(s).map { all -> all.filter { it.ticket.stage != null && it.ticket.stage != "done" } } }
+    val cards: StateFlow<List<BoardCard>> = store.flatMapLatest { s ->
+        if (s == null) flowOf(emptyList())
+        else combine(service.orders(s), service.sends(s), db.ops().settingsFlow()) { all, sends, settings ->
+            // an order type that goes to the kitchen when it is paid, or never, is not waiting to be sent
+            val byHand = db.catalog().diningOptions().filter { it.kitchen == "save" }.map { it.id }.toSet()
+            val prep = PosSettings.parse(settings).prepMinutes * 60_000L
+            val cards = all.mapNotNull { o ->
+                when {
+                    o.ticket.stage != null && o.ticket.stage != "done" -> BoardCard.Whole(o)
+                    o.open && o.unsent > 0 && !OrderTrack.ownStage(o.kind) && (o.ticket.dining_option_id == null || o.ticket.dining_option_id in byHand) -> BoardCard.Unsent(o)
+                    else -> null
+                }
+            } + sends.map { BoardCard.Sent(it, prep) }
+            cards.sortedBy { it.wanted }
+        }
+    }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     val doneToday: StateFlow<Int> = store.flatMapLatest { s ->
         if (s == null) emptyFlow() else db.service().boardDone(s, LocalDate.now().atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli())
@@ -112,6 +166,34 @@ class BoardViewModel @Inject constructor(
         if (!o.open) { Toaster.say("${o.label} is paid. It only has to be handed over."); return@launch }
         tickets.select(o.id)
         then()
+    }
+
+    // A table's or quick sale's card: opens its order, while it has one open.
+    fun open(s: Send, then: () -> Unit) = viewModelScope.launch {
+        if (s.ticket.status != "open") { Toaster.say("${s.name} is paid. It only has to be served."); return@launch }
+        tickets.select(s.ticket.id)
+        then()
+    }
+
+    // Its key: at the pass (for a kitchen that only prints and cannot say so), then with the guest.
+    fun act(s: Send) = viewModelScope.launch {
+        if (!acting.add(s.id)) return@launch
+        try {
+            if (s.ready) kitchen.served(listOf(s.id)) else kitchen.bump(s.id, quiet = true)
+            Toaster.say("${s.name} · " + if (s.ready) "served" else "ready")
+        } finally { acting.remove(s.id) }
+    }
+
+    // What a table or a quick sale has not sent yet goes to the kitchen.
+    fun send(o: OrderInfo) = viewModelScope.launch {
+        if (!acting.add(o.id)) return@launch
+        try {
+            tickets.select(o.id)
+            orderOps.save().fold(
+                onSuccess = { r -> Toaster.say(r.trouble(o.name(), again = false) ?: "${o.name()} · sent to kitchen") },
+                onFailure = { Toaster.say(it.message) },
+            )
+        } finally { acting.remove(o.id) }
     }
 
     // The cards whose key is at work: a second tap on one while the first is
@@ -174,12 +256,17 @@ class BoardViewModel @Inject constructor(
     fun later(o: OrderInfo, minutes: Int) = viewModelScope.launch { tickets.setDue(o.id, (o.ticket.due_at ?: System.currentTimeMillis()) + minutes * 60_000L) }
 }
 
+// "Table 5", or the number a quick sale's customer was given
+private fun OrderInfo.name(): String = table?.let { tableLabel(it.name) } ?: label
+
 private val HM = SimpleDateFormat("HH:mm", Locale.US)
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun BoardScreen(vm: BoardViewModel, onOrder: () -> Unit, onPay: () -> Unit) {
-    val orders by vm.orders.collectAsState()
+    val all by vm.cards.collectAsState()
+    var only by rememberSaveable { mutableStateOf("all") } // one kind of order, or all
+    val cards = if (only == "all") all else all.filter { it.group == only }
     val done by vm.doneToday.collectAsState()
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) { while (true) { now = System.currentTimeMillis(); delay(15_000) } }
@@ -191,15 +278,20 @@ fun BoardScreen(vm: BoardViewModel, onOrder: () -> Unit, onPay: () -> Unit) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 T("$done collected today", 13.sp, 500, V.Text2)
-                T("${L.takeaway} & ${L.delivery}", 26.sp, 700, spacing = (-0.6).sp)
+                T(L.boardTitle, 26.sp, 700, spacing = (-0.6).sp)
             }
             Gap()
             VBtn(L.newDelivery, height = 52.dp, radius = 14.dp, pad = 20.dp) { vm.start("delivery", onOrder) }
             VBtn(L.newTakeaway, Modifier.shadow(8.dp, RoundedCornerShape(14.dp), spotColor = V.Blue), V.Blue, Color.White, 52.dp, 14.dp, pad = 22.dp) { vm.start("takeaway", onOrder) }
         }
+        Seg(
+            listOf("all" to "All", "dine" to L.tables, "counter" to L.quick, "takeaway" to L.takeaway, "delivery" to L.delivery)
+                .map { (id, label) -> SegOption(label, only == id, (if (id == "all") all.size else all.count { it.group == id }).toString()) { only = id } },
+            height = 38.dp, radius = 12.dp, size = 14.sp, pad = 13.dp,
+        )
         Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
             listOf(Triple("new", "New", V.Blue), Triple("kitchen", "In the kitchen", Color(0xFFFFB020)), Triple("ready", "Ready", V.Ok)).forEach { (stage, label, color) ->
-                val list = orders.filter { it.ticket.stage == stage }.sortedBy { it.ticket.due_at ?: Long.MAX_VALUE }
+                val list = cards.filter { it.stage == stage }
                 Column(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(22.dp)).background(V.Panel).padding(start = 12.dp, end = 12.dp, top = 14.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(Modifier.padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Box(Modifier.size(10.dp).clip(CircleShape).background(color))
@@ -208,7 +300,26 @@ fun BoardScreen(vm: BoardViewModel, onOrder: () -> Unit, onPay: () -> Unit) {
                     }
                     LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         if (list.isEmpty()) item { T("Nothing here right now", 14.sp, 500, V.Text2, Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 40.dp), align = androidx.compose.ui.text.style.TextAlign.Center) }
-                        items(list, key = { it.id }) { o -> Card(o, now, onOpen = { vm.open(o, onOrder) }, onDetails = { details = o }) { vm.act(o, onPay, onOrder) } }
+                        items(list, key = { it.key }) { c ->
+                            when (c) {
+                                is BoardCard.Whole -> { val o = c.order; Card(o, now, onOpen = { vm.open(o, onOrder) }, onDetails = { details = o }) { vm.act(o, onPay, onOrder) } }
+                                is BoardCard.Unsent -> {
+                                    val o = c.order
+                                    FoodCard(o.name(), null, o.typeName, o.kind == "dine", o.waiter, o.paid, c.lines, "not sent yet", V.BlueText, L.send, onOpen = { vm.open(o, onOrder) }) { vm.send(o) }
+                                }
+                                is BoardCard.Sent -> {
+                                    val s = c.send
+                                    val m = ((now - (s.kds.bumped_at ?: s.kds.created_at)) / 60_000).coerceAtLeast(0)
+                                    FoodCard(
+                                        s.name, "#${s.kds.no}", s.typeName, s.kind == "dine", s.waiter, s.paid, s.lines,
+                                        if (s.ready) (if (m == 0L) "ready now" else "ready for $m min") else "$m min in the kitchen",
+                                        // the kitchen display's own colours: amber from 8 minutes, red from 15. Food that is up goes cold sooner.
+                                        if (m >= (if (s.ready) 5 else 15)) V.RedText else if (m >= (if (s.ready) 2 else 8)) V.AmberText else if (s.ready) V.GreenText else V.Dim,
+                                        if (s.ready) "Served" else "Mark ready", onOpen = { vm.open(s, onOrder) },
+                                    ) { vm.act(s) }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -312,6 +423,36 @@ private fun Card(o: OrderInfo, now: Long, onOpen: () -> Unit, onDetails: () -> U
                 },
                 bg = V.On, fg = V.OnText, height = 48.dp, size = 14.sp, pad = 18.dp, onClick = onAct,
             )
+        }
+    }
+}
+
+// A table's or a quick sale's food: where it goes, how long it has waited, what it is.
+@Composable
+private fun FoodCard(
+    name: String, no: String?, type: String, dine: Boolean, waiter: String?, paid: Boolean, lines: List<LineInfo>,
+    wait: String, waitColor: Color, key: String, onOpen: () -> Unit, onAct: () -> Unit,
+) {
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(V.Key).clickable(onClick = onOpen).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            T(name, 18.sp, 700, spacing = (-0.3).sp)
+            Chip(type, if (dine) V.BlueWash else V.TealWash, if (dine) V.BlueSoft else V.TealText)
+            Gap()
+            if (paid) Chip("Paid", V.GreenWash, V.GreenText)
+        }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            VIcon(VI.Clock, 16.dp, V.Text2)
+            T(wait, 14.sp, 700, waitColor)
+            Gap()
+            T(listOfNotNull(waiter, no).joinToString(" · "), 13.sp, 500, V.Text2)
+        }
+        T(lines.joinToString(", ") { "${it.units}× ${it.line.name_snapshot}" }, 14.sp, 500, V.Dim, lines = 3, height = 20.sp)
+        Row(Modifier.padding(top = 4.dp)) {
+            Gap()
+            VBtn(key, bg = V.On, fg = V.OnText, height = 48.dp, size = 14.sp, pad = 18.dp, onClick = onAct)
         }
     }
 }

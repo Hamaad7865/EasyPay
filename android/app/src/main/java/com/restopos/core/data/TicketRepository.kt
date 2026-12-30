@@ -776,6 +776,7 @@ class TicketRepository @Inject constructor(
         require(OrderClose.settled(db.tickets().allLines(ticketId))) { "Something on this order is still to pay" }
         db.withTransaction {
             db.tickets().setStatus(ticketId, "paid")
+            db.service().servedWith(ticketId, System.currentTimeMillis())
             db.outbox().enqueue(op("ticket.cancel", buildJsonObject { put("ticket_id", ticketId) }))
         }
         if (session.activeTicket() == ticketId) session.clearActiveTicket()
@@ -978,6 +979,7 @@ class TicketRepository @Inject constructor(
             // what was sold leaves this till's copy of the shelf at once; the server's figure comes back with the next sync
             db.moveStock(store, payLines.mapNotNull { l -> (l.qty - (held[l.id] ?: 0)).takeIf { it > 0 }?.let { l to -it } }, noted = if (trial) "sale" else null)
             if (closing) db.tickets().setStatus(t.id, "paid")
+            if (closing) db.service().servedWith(t.id, System.currentTimeMillis())
             // the till with its MRA counter and chain moved on, when the sale went to the MRA
             db.catalog().upsertDevices(listOf((issued?.device ?: device).copy(last_receipt_seq = seq)))
             issued?.let { db.mra().insert(it.entity) }

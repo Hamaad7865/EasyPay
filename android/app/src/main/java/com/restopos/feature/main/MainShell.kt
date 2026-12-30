@@ -299,13 +299,13 @@ class ShellViewModel @Inject constructor(
         // up from the moment the till is, whichever screen is open, and only
         // listening when the settings and an open day say this till should.
         guests.start()
-        // The kitchen has finished a takeaway (Bump, on a kitchen screen or on
+        // The kitchen has finished an order (Bump, on a kitchen screen or on
         // this till's own Kitchen screen): it is marked ready, the till makes
         // a sound (Kitchen), says which one here, whichever screen is open,
-        // and the Takeaway key counts it as ready. The owner: "for takeaway,
+        // and the Board key counts it as ready. The owner: "for takeaway,
         // when bumping it should appear n + 1 in the takeaway with a sound",
         // "marked as ready".
-        viewModelScope.launch { kitchen.ready.collect { label -> Toaster.say("$label is ready to hand over") } }
+        viewModelScope.launch { kitchen.ready.collect { Toaster.say(it) } }
     }
     // Ordering from the table (core/guest), on the top bar whichever screen is
     // open. The owner: "there should be a phone small icon on the top right
@@ -332,11 +332,11 @@ class ShellViewModel @Inject constructor(
 
     val badges: StateFlow<Badges> = store.flatMapLatest { s ->
         if (s == null) emptyFlow()
-        else combine(db.service().board(s), db.service().kdsLines(), service.bookingsToday(s)) { board, kitchen, bookings ->
+        else combine(db.service().board(s), db.service().kdsLines(), service.bookingsToday(s), service.sends(s)) { board, kitchen, bookings, sends ->
             Badges(
                 board.count { it.stage == "new" }, kitchen.mapNotNull { it.kds_id }.distinct().size, bookings.count { it.status == "confirmed" || it.status == "pending" },
                 // marked ready by the kitchen (or on the board) and not handed over yet
-                ready = board.count { it.stage == "ready" },
+                ready = board.count { it.stage == "ready" } + sends.count { it.ready },
             )
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), Badges())
@@ -497,7 +497,7 @@ class ShellViewModel @Inject constructor(
 private class Nav(val screen: Screen, val icon: String, val label: () -> String)
 
 private val SERVICE = listOf(
-    Nav(Screen.Floor, VI.Floor) { L.tables }, Nav(Screen.Order, VI.Bolt) { L.quick }, Nav(Screen.Takeaway, VI.Bag) { L.takeaway },
+    Nav(Screen.Floor, VI.Floor) { L.tables }, Nav(Screen.Order, VI.Bolt) { L.quick }, Nav(Screen.Takeaway, VI.Bag) { L.board },
     Nav(Screen.Kitchen, VI.Screen) { L.kitchen }, Nav(Screen.Bookings, VI.Calendar) { L.bookings }, Nav(Screen.Orders, VI.Orders) { L.orders },
     Nav(Screen.Receipts, VI.Receipt) { L.receipts },
 )
@@ -691,7 +691,7 @@ fun MainShell(
                             if (!words) VIcon(n.icon, 19.dp, if (onPill) V.OnText else V.Text2)
                             T(n.label(), 15.sp, 700, if (onPill) V.OnText else V.Text2)
                             if (count > 0) Badge(count, when (n.screen) { Screen.Takeaway -> V.Red; Screen.Kitchen -> V.Blue; else -> Color(0xFF6243C8) })
-                            // ready to hand over: one more each time the kitchen bumps a takeaway
+                            // ready to serve or hand over: one more each time the kitchen bumps an order
                             if (n.screen == Screen.Takeaway && badges.ready > 0) Badge(badges.ready, V.Ok)
                         }
                     }

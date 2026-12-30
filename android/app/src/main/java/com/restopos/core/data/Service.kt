@@ -185,6 +185,32 @@ class ServiceRepository @Inject constructor(
             }
         }
 
+    // The food of tables and quick sales between the kitchen and the guest
+    // (OrderTrack), the longest waiting first. Looked at again every minute:
+    // what is paid and was never marked leaves by itself.
+    fun sends(store: String): Flow<List<Send>> {
+        val since = System.currentTimeMillis() - OrderTrack.OPEN_FOR
+        val minutes = flow { while (true) { emit(System.currentTimeMillis()); delay(60_000) } }
+        return combine(db.service().unserved(since), db.service().unservedLines(since), db.service().unservedOrders(since), minutes) { kds, lines, orders, _ -> Triple(kds, lines, orders) }
+            .mapLatest { (kds, lines, orders) ->
+                val now = System.currentTimeMillis()
+                val byId = orders.filter { it.store_id == store }.associateBy { it.id }
+                val types = db.catalog().diningOptions().associateBy { it.id }
+                val names = HashMap<String, String?>()
+                val open = kds.mapNotNull { k ->
+                    val t = byId[k.ticket_id] ?: return@mapNotNull null
+                    val type = t.dining_option_id?.let { types[it] ?: db.ops().dining(it) }
+                    val kind = type?.kind ?: if (t.table_id != null) "dine" else "counter"
+                    if (OrderTrack.ownStage(kind) || !OrderTrack.follows(t.status, k.created_at, k.bumped_at, k.served_at, now)) null
+                    else Send(k, t, kind, type?.name ?: k.kind, emptyList(), t.opened_by?.let { id -> names.getOrPut(id) { db.staff().employee(id)?.name } }, t.table_id?.let { db.tables().table(it)?.name })
+                }
+                val wanted = open.map { it.id }.toSet()
+                val info = describe(lines.filter { it.kds_id in wanted }).groupBy { it.line.kds_id }
+                // one whose every line was voided is nobody's food any more
+                open.mapNotNull { s -> info[s.id]?.let { s.copy(lines = it) } }
+            }
+    }
+
     private data class Quad<A, B, C, D>(val a: A, val b: B, val c: C, val d: D)
 
     // ---- bookings ----
