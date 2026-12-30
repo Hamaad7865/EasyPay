@@ -163,6 +163,9 @@ const plain = (cents) => (cents / 100).toLocaleString('en-US', { minimumFraction
 
     // finding a number, on any day
     p = await see(ctx, '/backoffice/receipts', { q: 'RP1-4' });
+    // closing it goes to an address where it stays closed (it reopened itself before 2026-12-30)
+    const shut = await see(ctx, '/backoffice/receipts', { q: 'RP1-4', closed: '1' });
+    check('F1 and once closed it stays closed, still listed', !shut.error && !shut.html.includes('class="rc-pop"') && rowsOf(shut.html).some((r) => r.startsWith('RP1-4')), shut.error);
     check('F1 a number found on another day opens', !p.error && p.html.includes('class="rc-pop"') && p.says.includes('Receipt RP1-4'), p.error);
     p = await see(ctx, '/backoffice/receipts', { q: 'RP1' });
     check('F2 a number several have lists them all and opens none', rowsOf(p.html).filter((r) => r.startsWith('RP1-')).length === 4 && !p.html.includes('class="rc-pop"'), rowsOf(p.html).join(' / '));

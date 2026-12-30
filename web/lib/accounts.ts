@@ -84,6 +84,7 @@ export type LedgerLine = {
   credit: number;
   balance: number;
   id: string; // the receipt or payment it is
+  store_id: string; // the branch it was at
 };
 
 // A customer's whole account as lines with a running balance: each bill
@@ -95,34 +96,34 @@ export async function ledger(c: PoolClient, tenantId: string, customerId: string
     await c.query(
       `select * from (
          select coalesce(r.device_time, r.created_at, b.created_at) as at, b.day::text as day, 'bill' as kind, b.number as ref, 'Sale on account' as detail,
-                b.amount as debit, 0::bigint as credit, b.id::text as id
+                b.amount as debit, 0::bigint as credit, b.id::text as id, b.store_id
            from account_bills b
            left join receipts r on r.tenant_id = b.tenant_id and r.id = b.id
           where b.tenant_id = $1 and b.customer_id = $2 and b.deleted_at is null and b.amount > 0
          union all
          select q.device_time, (q.device_time at time zone s.timezone)::date::text, 'payment', q.number,
-                coalesce(pt.name, 'Payment') || coalesce(' · ' || q.reference, ''), 0, sum(l.amount), q.id::text
+                coalesce(pt.name, 'Payment') || coalesce(' · ' || q.reference, ''), 0, sum(l.amount), q.id::text, q.store_id
            from account_payments q
            join account_payment_lines l on l.tenant_id = q.tenant_id and l.account_payment_id = q.id
            join account_bills b on b.tenant_id = l.tenant_id and b.id = l.bill_id and b.customer_id = $2 and b.deleted_at is null
            join stores s on s.tenant_id = q.tenant_id and s.id = q.store_id
            left join payment_types pt on pt.tenant_id = q.tenant_id and pt.id = q.payment_type_id
           where q.tenant_id = $1
-          group by q.id, q.device_time, s.timezone, q.number, pt.name, q.reference
+          group by q.id, q.store_id, q.device_time, s.timezone, q.number, pt.name, q.reference
          union all
          select coalesce(r.device_time, r.created_at), (coalesce(r.device_time, r.created_at) at time zone s.timezone)::date::text, 'return', r.number,
-                'Goods returned from ' || b.number, 0, sum(p.amount), r.id::text
+                'Goods returned from ' || b.number, 0, sum(p.amount), r.id::text, r.store_id
            from receipts r
            join account_bills b on b.tenant_id = r.tenant_id and b.id = r.refund_of and b.customer_id = $2 and b.deleted_at is null
            join receipt_payments_effective p on p.tenant_id = r.tenant_id and p.receipt_id = r.id
            join payment_types pt on pt.tenant_id = p.tenant_id and pt.id = p.payment_type_id and pt.kind = 'account'
            join stores s on s.tenant_id = r.tenant_id and s.id = r.store_id
           where r.tenant_id = $1 and r.type = 'refund' and r.deleted_at is null
-          group by r.id, r.device_time, r.created_at, s.timezone, r.number, b.number
+          group by r.id, r.store_id, r.device_time, r.created_at, s.timezone, r.number, b.number
        ) x order by x.at, case x.kind when 'bill' then 0 else 1 end, x.ref`,
       [tenantId, customerId],
     )
-  ).rows as { at: string; day: string; kind: LedgerLine["kind"]; ref: string; detail: string; debit: string; credit: string; id: string }[];
+  ).rows as { at: string; day: string; kind: LedgerLine["kind"]; ref: string; detail: string; debit: string; credit: string; id: string; store_id: string }[];
   let run = 0;
   return rows.map((r) => {
     run += Number(r.debit) - Number(r.credit);

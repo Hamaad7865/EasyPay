@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Contact } from "lucide-react";
@@ -6,10 +7,13 @@ import { readShared } from "@/lib/db";
 import { UUID } from "@/lib/action";
 import { money } from "@/lib/settings";
 import { clock, fmtDay, fmtQty, reportStart } from "@/lib/report";
-import { Card, Empty, PageHead, type Search } from "../../ui";
+import { Card, Empty, Flash, PageHead, type Search } from "../../ui";
 import { Stat } from "../../reports/parts";
 import { ReceiptCard, type ReceiptHead, receiptParts } from "../../receipt-card";
 import { Submit } from "../../busy";
+import { whoOwes } from "@/lib/owed";
+import { SettlePanel } from "../../accounts/settle";
+import { settleData } from "../../accounts/settle-data";
 import { newInvoice } from "../../invoices/actions";
 import { branches, pickedOf, workingBranch } from "@/lib/branch";
 import { stateOf, STATE_TONE, STATE_WORDS } from "@/lib/invoice-money";
@@ -36,7 +40,7 @@ const theirs = (joins = "") => `receipts r join tickets t on t.tenant_id = r.ten
 
 export default async function CustomerHistory({ params, searchParams }: { params: Promise<{ customer: string }>; searchParams: Search }) {
   const { customer } = await params;
-  await searchParams;
+  const sp = await searchParams;
   const ctx = await tenantContext();
   if (!UUID.test(customer)) notFound();
   const shop = ctx.mode === "retail";
@@ -45,7 +49,7 @@ export default async function CustomerHistory({ params, searchParams }: { params
     const who = (
       await c.query(`select name, phone, email, note, card, points, deleted_at is not null as removed from customers where tenant_id = $1 and id = $2`, [ctx.tenantId, customer])
     ).rows[0] as Who | undefined;
-    if (!who || !ok) return { l, ok, s, who, sums: null, most: [], heads: [] as Head[], parts: null, stores: 1, has: null, inv: NO_INVOICES };
+    if (!who || !ok) return { l, ok, s, who, sums: null, most: [], heads: [] as Head[], parts: null, stores: 1, has: null, inv: NO_INVOICES, pay: await settleData(c, ctx, null) };
     const sums = (
       await c.query(
         `select count(distinct r.ticket_id) filter (where r.type = 'sale')::int as visits, count(*)::int as receipts,
@@ -112,10 +116,11 @@ export default async function CustomerHistory({ params, searchParams }: { params
       may: may.rows[0].ok as boolean,
       store: workingBranch(all, await pickedOf(all))?.id ?? null,
     };
-    return { l, ok, s, who, sums, most, heads, parts: await receiptParts(c, ctx.tenantId, heads.map((h) => h.id)), stores, has, inv };
+    return { l, ok, s, who, sums, most, heads, parts: await receiptParts(c, ctx.tenantId, heads.map((h) => h.id)), stores, has, inv, pay: await settleData(c, ctx, (await whoOwes(c, ctx.tenantId, s.accountDays, customer))[0] ?? null) };
   });
   if (!d.who) notFound();
   const who = d.who;
+  const pid = randomUUID(); // a new form each time the page is drawn, so a payment recorded closes its panel
   const m = (v: string | number) => money(Number(v), d.s.decimals);
   const find = encodeURIComponent(who.phone?.trim() || who.name);
   const head = (
@@ -136,6 +141,7 @@ export default async function CustomerHistory({ params, searchParams }: { params
       {d.has?.account && <Link href={`/backoffice/accounts/${customer}`} className="btn-quiet">Account</Link>}
       {d.has?.deposits && <Link href={`/backoffice/deposits?show=all&q=${find}`} className="btn-quiet">Deposits</Link>}
       {d.has?.notes && <Link href={`/backoffice/credit-notes?q=${encodeURIComponent(who.name)}`} className="btn-quiet">Credit notes</Link>}
+      {d.pay.docs.length > 0 && <SettlePanel key={pid} customer={customer} name={who.name} from="customer" payment={pid} docs={d.pay.docs} types={d.pay.types} decimals={d.s.decimals} />}
     </PageHead>
   );
   if (!d.ok) return <div>{head}<Empty icon={Contact} title="Not for this login">A customer's visits and receipts are shown to those allowed to see reports.</Empty></div>;
@@ -191,7 +197,7 @@ export default async function CustomerHistory({ params, searchParams }: { params
       )}
     </Card>
   ) : null;
-  if (sums.receipts === 0) return <div>{head}{invoices}<Empty icon={Contact} title="Nothing bought yet">Once a cashier puts {who.name} on a {shop ? "sale" : "order"} and it is paid, it shows here.</Empty></div>;
+  if (sums.receipts === 0) return <div>{head}<Flash sp={sp} />{invoices}<Empty icon={Contact} title="Nothing bought yet">Once a cashier puts {who.name} on a {shop ? "sale" : "order"} and it is paid, it shows here.</Empty></div>;
   const spent = Number(sums.spent);
   const loyal = d.s.loyalty === "on" || Number(who.points) !== 0;
   const at = clock(d.l.tz);
@@ -207,6 +213,7 @@ export default async function CustomerHistory({ params, searchParams }: { params
   return (
     <div>
       {head}
+      <Flash sp={sp} />
       <div className="stats">
         <Stat label={shop ? "Sales" : "Visits"} value={String(sums.visits)} note={sums.first ? `first on ${fmtDay(sums.first)}` : undefined} />
         <Stat label="Spent" value={m(spent)} note={loyal ? `${m(who.points)} in points to spend` : undefined} />

@@ -52,8 +52,8 @@ export default async function ReceiptsPage({ searchParams }: { searchParams: Sea
     // who may see receipts: whoever sees reports, and whoever corrects or signs them off
     if (!ok && !may.correct && !may.sign) return { l, f, s, allowed: false as const };
     const list = await receiptList(c, ctx.tenantId, { view, from: f.from, to: f.to, store: f.store, till: f.till, q });
-    // a number looked for that only one receipt has: it opens
-    const r = asked ?? (view === "find" && list.rows.length === 1 ? list.rows[0].id : null);
+    // a number looked for that only one receipt has: it opens, until it is closed (closeHref says so)
+    const r = asked ?? (view === "find" && list.rows.length === 1 && one(sp.closed) !== "1" ? list.rows[0].id : null);
     const types = (
       await c.query(`select id, name, kind from payment_types where tenant_id = $1 and deleted_at is null and is_active order by sort_order, name`, [ctx.tenantId])
     ).rows as { id: string; name: string; kind: string }[];
@@ -84,6 +84,9 @@ export default async function ReceiptsPage({ searchParams }: { searchParams: Sea
   } else if (view === "check") keep.set("view", "check");
   else keep.set("q", q);
   const listHref = PATH + "?" + keep.toString();
+  // where a receipt closes to: a number only one receipt has opens it by itself, so the closed list says it was closed,
+  // or the pop-up would come straight back (2026-12-30)
+  const closeHref = view === "find" ? listHref + "&closed=1" : listHref;
   const openHref = (id: string) => {
     const p = new URLSearchParams(keep);
     p.set("r", id);
@@ -236,7 +239,7 @@ export default async function ReceiptsPage({ searchParams }: { searchParams: Sea
           key={o.id}
           title={`${o.type === "refund" ? "Refund" : "Receipt"} ${o.number}`}
           subtitle={[longOf.format(new Date(o.at)), o.store_name, o.till, o.customer?.name].filter(Boolean).join(" · ")}
-          close={listHref}
+          close={closeHref}
           text={o.text}
           whatsapp={whatsappNumber(o.customer?.phone)}
           email={o.customer?.email ?? null}
