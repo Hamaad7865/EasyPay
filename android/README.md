@@ -83,13 +83,20 @@ handoff (`feature/main/MainShell.kt` holds every screen):
   the pass; Recall last brings the last one back. A station is a kitchen
   printer of the back office, so the screen and the paper agree on who cooks
   what. "All day" adds up what is still to cook.
-- **Takeaway & delivery:** a board with New, In the kitchen and Ready. An
-  order gets a number that counts up through the day (A-1, D-1; counter sales
-  are C-1) and a time it is due (POS settings, Takeaway time). It moves to
-  the kitchen when it is sent, to ready when its last kitchen ticket is
-  bumped (or with the key on its card), and off the board when it is
-  collected; one collected unpaid goes through the payment first. Tap the due
-  time or a delivery's address to move the time or pick the rider.
+- **Board:** every order on its way, in New, In the kitchen and Ready, with
+  keys to show tables, quick sales, takeaways or deliveries only. A takeaway
+  or delivery is one card: it gets a number that counts up through the day
+  (A-1, D-1; counter sales are C-1) and a time it is due (POS settings,
+  Takeaway time), moves to the kitchen when it is sent, to ready when its last
+  kitchen ticket is bumped (or with the key on its card), and off the board
+  when it is collected; one collected unpaid goes through the payment first.
+  Tap the due time or a delivery's address to move the time or pick the rider.
+  A table or a quick sale has a card for each send (`OrderTrack`): ready when
+  that ticket is bumped, or marked ready where the kitchen only prints, and
+  gone when it is served, or when its order is paid once it is ready. Bump
+  sounds and says which order it was, whichever screen is open; Tables marks
+  the table until its food is served. This is kept on the tablet
+  (`kds_tickets.served_at`) and is not sent to the server.
 - **Bookings:** today's bookings with their covers, table and notes: New
   booking, Confirm, No-show, Assign table (pick a free table on the floor),
   Seat (opens the table's order with the party's size). The back office has
