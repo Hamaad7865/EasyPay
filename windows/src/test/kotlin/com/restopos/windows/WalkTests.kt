@@ -151,7 +151,7 @@ class MorePagesTest {
         menu("Menu & stock"); shot("menu-stock"); menu("Reports"); shot("reports")
         tap("Bookings"); tap("New booking"); wait(500); shot("booking"); back()
         tap("Board"); tap("New takeaway"); wait(500); shot("takeaway"); back()
-        tap("Tables"); tap("1"); tap("2", first = false); wait(500); shot("order")
+        tap("Tables", first = true); tap("1"); tap("2", first = false); wait(500); shot("order")
         tap("Ceramic mug, Blue".let { "Cotton scarf, Red" }); tap("Denim jacket, M"); tap("Split"); wait(600); shot("split")
     }
     // Table 1 pays its check in two, then has another order: one line that opens to its bills, and one of its own
