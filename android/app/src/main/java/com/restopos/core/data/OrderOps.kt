@@ -183,8 +183,8 @@ class OrderOps @Inject constructor(
     // perGuest: the bill was split evenly between guests, and each of them
     // gets a copy of the receipt that says their share and the tax in it. It
     // is still one receipt, with one number.
-    // print: false when the cashier is being asked whether this part of a split
-    // check gets a receipt (afterAsk): all but the paper happens at once.
+    // print: false when the cashier is being asked whether this payment gets a
+    // receipt (afterAsk): all but the paper happens at once.
     // masterOf: the order, when this was the last of several payments on it.
     fun afterPay(r: ReceiptEntity, perGuest: Boolean = false, openDrawer: Boolean = false, print: Boolean = true, masterOf: String? = null) {
         printing.scope.launch {
@@ -193,25 +193,42 @@ class OrderOps @Inject constructor(
         }
     }
 
-    // Whether there is a printer for receipts: with none, nobody is asked about paper.
+    // Whether there is a printer for receipts: with none, the question about paper says so.
     suspend fun canPrint(): Boolean = printing.receiptPrinter() != null
 
     // One at a time and in the order asked for, so that the master receipt
     // comes out after the parts it adds up, also when one waits for the MRA.
     private val parts = Mutex()
 
-    // The cashier answered for one part of a split check: its receipt (null:
-    // none wanted), then the master receipt when it was the last part.
-    fun afterAsk(receiptId: String?, masterOf: String?) {
+    // The cashier answered: yes prints the receipt just issued, and masterOf (the
+    // last part of a split check) is followed by the master receipt either way.
+    // shares: a bill paid in several payments on one receipt (Equally, By
+    // amount): yes prints a copy for each payment, and the receipt itself, with
+    // all of them on it, comes last either way: it is that bill's master.
+    fun afterAsk(receiptId: String, yes: Boolean, masterOf: String?, shares: Boolean = false) {
         printing.scope.launch {
             parts.withLock {
-                if (receiptId != null) {
+                // yes with no printer says why nothing comes out, once
+                if (!canPrint()) {
+                    if (yes) printCopy(receiptId).onFailure { printing.report(it.message ?: "The receipt did not print") }
+                    return@withLock
+                }
+                val whole = shares && masterOf == null
+                if (yes || whole) {
                     runCatching { waitForMra(receiptId) }
-                    printCopy(receiptId).onFailure { printing.report(it.message ?: "The receipt did not print") }
+                    val r = if (shares && yes) db.ops().receipt(receiptId) else null
+                    if (r != null) printShares(docFor(r).copy(fiscal = fiscalOf(r.id)), false)
+                    if (whole || !shares) printCopy(receiptId).onFailure { printing.report(it.message ?: "The receipt did not print") }
                 }
                 if (masterOf != null) master(masterOf)
             }
         }
+    }
+
+    // A copy of the receipt for each of its payments, saying which share it is.
+    private suspend fun printShares(doc: ReceiptDoc, drawer: Boolean) = doc.payments.forEachIndexed { i, pay ->
+        docs.print(doc.copy(payments = listOf(pay), share = i + 1, shares = doc.payments.size), drawer && i == 0)
+            .onFailure { printing.report(it.message ?: "The receipt did not print") }
     }
 
     private suspend fun master(ticketId: String) {
@@ -280,10 +297,7 @@ class OrderOps @Inject constructor(
         val doc = docs.decode(r.doc ?: db.ops().receipt(r.id)?.doc)?.copy(fiscal = fiscalOf(r.id))
         if (print && doc != null && printing.receiptPrinter() != null) {
             if (perGuest && doc.payments.size >= 2) {
-                doc.payments.forEachIndexed { i, pay ->
-                    docs.print(doc.copy(payments = listOf(pay), share = i + 1, shares = doc.payments.size), drawer && i == 0)
-                        .onFailure { printing.report(it.message ?: "The receipt did not print") }
-                }
+                printShares(doc, drawer)
             } else {
                 docs.print(doc, drawer).onFailure { printing.report(it.message ?: "The receipt did not print") }
             }

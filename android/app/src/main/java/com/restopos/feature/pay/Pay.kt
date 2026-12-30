@@ -125,10 +125,23 @@ data class PayDone(
     val master: String? = null,
 )
 
-// One part of a split check is paid, and the cashier is asked whether it gets
-// a receipt. masterOf: the order, when it was the last part: the master
-// receipt follows the answer, whichever it is.
-data class PartPaid(val receiptId: String, val what: String, val total: Long, val change: Long, val masterOf: String?)
+// A payment is taken, and the cashier is asked whether it gets a receipt: a
+// part of a split check, a table's whole bill, or a bill paid in several
+// payments on one receipt (shares: how many; 0 otherwise). masterOf: the
+// order, when it was the last part of a split check: the master receipt
+// follows the answer, whichever it is.
+data class PartPaid(val receiptId: String, val what: String, val total: Long, val change: Long, val masterOf: String?, val shares: Int = 0, val printer: Boolean = true) {
+    // something comes out whatever is answered
+    val always: Boolean get() = masterOf != null || shares > 0
+    val question: String get() = if (shares > 0) "Print a receipt for each payment?" else "Print a receipt for this payment?"
+    // said under the question
+    val after: String? get() = when {
+        !printer -> "No receipt printer is set up on this till, so nothing will print. Add one in Settings."
+        masterOf != null -> "A master receipt for the whole order prints after your answer."
+        shares > 0 -> "The receipt with all $shares payments on it prints after your answer."
+        else -> null
+    }
+}
 
 // Loyalty points (0128), offered on Pay when the business keeps them and the
 // sale names a customer who has some: the customer's name and balance, the
@@ -149,7 +162,7 @@ data class PayUi(
     val split: String = "full", // full | equal | amount (parts of any amount) | items (one check of a split check)
     val piece: Long = 0, // by amount: the part typed for this payment; 0 is all that remains
     val check: Int? = null, // the check of a split check being paid
-    val asking: PartPaid? = null, // a receipt for the part just paid?
+    val asking: PartPaid? = null, // a receipt for what was just paid?
     val checkPaid: Boolean = false, // that check is paid and others remain: back to the checks
     val n: Int = 2, // how many guests share the bill equally
     val part: Int = 1,
@@ -255,8 +268,8 @@ class PayViewModel @Inject constructor(
     // again on coming back to this bill. They are only thrown away when they
     // are given back (the cashier is asked first) or recorded.
     fun reset() {
-        // left without an answer after the last part: the master receipt still comes out
-        _ui.value.asking?.masterOf?.let { orderOps.afterAsk(null, it) }
+        // left without an answer: what comes out whatever is answered still does
+        _ui.value.asking?.takeIf { it.always }?.let { orderOps.afterAsk(it.receiptId, false, it.masterOf, it.shares > 0) }
         shares = emptyList()
         points = 0
         _ui.value = PayUi()
@@ -662,11 +675,11 @@ class PayViewModel @Inject constructor(
 
     private fun record(s: PayUi, covered: List<String>, with: List<Share>) = viewModelScope.launch { recordNow(s, covered, with) }
 
-    // Yes or no to a receipt for the part just paid; then back to the checks, or the card of a paid order.
+    // Yes or no to a receipt for what was just paid; then back to the checks, or the card of a paid order.
     fun answer(print: Boolean) {
         val s = _ui.value
         val a = s.asking ?: return
-        orderOps.afterAsk(a.receiptId.takeIf { print }, a.masterOf)
+        orderOps.afterAsk(a.receiptId, print, a.masterOf, a.shares > 0)
         _ui.value = s.copy(asking = null, checkPaid = s.check != null && s.done == null)
     }
 
@@ -692,8 +705,11 @@ class PayViewModel @Inject constructor(
                 val bills = t?.let { db.receipts().billsOf(it.id).size } ?: 1
                 val master = t?.id?.takeIf { closed && bills >= 2 }
                 val perGuest = s.split == "equal" && with.size >= 2
-                val asking = if (ask && !perGuest && (!closed || bills >= 2) && orderOps.canPrint())
-                    PartPaid(receipt.id, s.check?.let { "Check $it" } ?: "The rest of the order", receipt.total, change, master) else null
+                // a sale at the counter paid in one go prints with no question, as it did
+                val shares = if (s.split == "equal" || s.split == "amount") payments.size.takeIf { it >= 2 } ?: 0 else 0
+                val what = s.check?.let { "Check $it" } ?: if (bills >= 2) "The rest of the order" else t?.table_id?.let { db.tables().table(it)?.name }?.let { tableLabel(it) } ?: "Bill"
+                val asking = if (ask && (!closed || bills >= 2 || shares > 0 || t?.table_id != null))
+                    PartPaid(receipt.id, what, receipt.total, change, master, shares, orderOps.canPrint()) else null
                 orderOps.afterPay(receipt, perGuest, openDrawer = opens, print = asking == null, masterOf = master.takeIf { asking == null })
                 if (closed) {
                     session.setPendingDiscount(null)
@@ -720,8 +736,6 @@ class PayViewModel @Inject constructor(
                     if (discount?.type == "amount") session.setPendingDiscount(null)
                     if (back > 0) Toaster.say("Give back ${Money.format(back)}" + (edit?.by?.let { " by $it" } ?: "") + ", taken off ${edit?.order}")
                     if (s.check != null) {
-                        // with no printer there is nothing to ask, and the change is said here
-                        if (asking == null && change > 0) Toaster.say("${Money.format(receipt.total)} paid · change ${Money.format(change)}")
                         _ui.value = _ui.value.copy(busy = false, asking = asking, checkPaid = asking == null)
                         return@fold
                     }
@@ -769,7 +783,7 @@ private fun how(m: PaymentTypeEntity, amount: Long): String = when (m.kind) {
     else -> "Record ${Money.format(amount)} paid by ${m.name} once it has been received."
 }
 
-// A part of a split check is paid: a receipt for it, yes or no. It waits for
+// Paid (PartPaid): a receipt for it, yes or no. It waits for
 // one of the two; tapping beside it is no answer.
 @Composable
 internal fun AskReceipt(p: PartPaid, onAnswer: (Boolean) -> Unit) {
@@ -784,8 +798,8 @@ internal fun AskReceipt(p: PartPaid, onAnswer: (Boolean) -> Unit) {
                 T(Money.format(p.change), 44.sp, 800, V.GreenText, spacing = (-1.5).sp)
             }
         }
-        T("Print a receipt for this payment?", 17.sp, 700)
-        if (p.masterOf != null) T("A master receipt for the whole order prints after your answer.", 14.sp, 600, V.Text2, lines = 2)
+        T(p.question, 17.sp, 700)
+        p.after?.let { T(it, 14.sp, 600, V.Text2, lines = 2) }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             VBtn("No", Modifier.weight(1f), height = 64.dp, radius = 14.dp, size = 17.sp) { onAnswer(false) }
             VBtn("Yes, print", Modifier.weight(1f), V.Blue, Color.White, 64.dp, 14.dp, 17.sp, 800) { onAnswer(true) }
