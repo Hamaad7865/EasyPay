@@ -28,6 +28,7 @@ import com.restopos.feature.display.CableDisplay
 import com.restopos.windows.AtTheTill
 import com.restopos.windows.Injector
 import com.restopos.windows.Keys
+import com.restopos.windows.NewVersion
 import com.restopos.windows.Pick
 import com.restopos.windows.Program
 import com.restopos.windows.Till
@@ -51,7 +52,8 @@ fun main() {
     begin(context)
     // -Deasypay.check=true: an installed program looked over by a script. It opens beside the screen, says
     // in its folder that its first screen was drawn, and closes.
-    val check = System.getProperty("easypay.check") == "true"
+    // "update": it first takes the update its server names, as if Install were pressed.
+    val check = System.getProperty("easypay.check") in listOf("true", "update")
     application {
         val state = if (check) rememberWindowState(position = WindowPosition((-4000).dp, (-4000).dp), size = DpSize(1280.dp, 760.dp))
             else rememberWindowState(placement = WindowPlacement.Maximized, size = DpSize(1280.dp, 760.dp))
@@ -85,7 +87,7 @@ fun main() {
             // A till that goes dark between orders is a nuisance; Settings, Display can let it.
             val awake by remember { Injector.main.get<SessionStore>() }.keepAwake.collectAsState(initial = true)
             LaunchedEffect(awake) { while (awake) { runCatching { Kernel32.INSTANCE.SetThreadExecutionState(1 or 2) }; delay(30_000) } }
-            if (check) LaunchedEffect(Unit) { delay(6000); java.io.File(Program.home, "check.txt").writeText("${BuildConfig.VERSION_NAME} ${window.width}x${window.height}"); exitApplication() }
+            if (check) LaunchedEffect(Unit) { delay(6000); if (System.getProperty("easypay.check") == "update") NewVersion.take(context); java.io.File(Program.home, "check.txt").writeText("${BuildConfig.VERSION_NAME} ${window.width}x${window.height}"); exitApplication() }
             Till(context)
         }
         CableDisplay()
@@ -97,6 +99,7 @@ fun begin(context: Context) {
     // A backup picked at the first screen is moved into place before anything has opened the database.
     Backup.applyWaiting(context)
     com.restopos.core.common.Crashes.install(context)
+    NewVersion.opened(context)
     WindowsPrinters.keepIn(context.filesDir)
     Injector.main = TillParts.of(context)
     val printing = Injector.main.get<Printing>()

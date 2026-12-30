@@ -1,0 +1,6 @@
+feature/display/DisplayMode.kt
+<<<<
+        viewModelScope.launch { look() }
+====
+        viewModelScope.launch { while (true) { look(); delay(com.restopos.windows.NewVersion.EVERY) } }
+>>>>

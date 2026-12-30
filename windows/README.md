@@ -27,10 +27,28 @@ a line one of the edits stands on, the build stops and names it.
 - The customer display is a window of its own on a second monitor.
 - Backups are files, by default in Documents, EasyPay, Backups.
 - A picture of a product is a file, not the camera.
-- It does not offer the Android update as its own.
+- Its updates are installers for Windows, named to it apart from the tablets' APK ("Its own update").
 
 It keeps its data in `%LOCALAPPDATA%\EasyPay Till Data`, apart from the program itself
 (`EasyPay Till`), which an update empties.
+
+## Its own update
+
+The till asks its server (`GET /health`, `windows`) for a newer build as it opens and every hour it is open, as a
+kitchen screen or a customer display too. A newer one is said in a strip under the top bar, never over a sale being
+rung up or paid; nothing is fetched or installed until somebody presses it. The installer is held to its SHA-256,
+then `Program.install` closes the till, lets Windows Installer work and opens the till again: the new one, or this one
+as it was if Windows refused or somebody cancelled (`update.log` in the data folder says why). Sales, the sign-in and
+what waits to be sent lie in the data folder, which no installer touches.
+
+A release (`release-apk.yml`) builds the installer with production's addresses and puts it, with `windows.json`,
+beside the APK. A server that is not production names none, so a test till is never moved to production.
+A build is newer by the Android till's `versionCode`: a change to Windows alone needs it raised too.
+
+To try one without touching the till on this computer, build two of another name
+(`-PtryName="EasyPay Update Try" -PtryCode=900 -PtryVersion=0.9.98`, then 901 and 0.9.99, `-PfunctionUrl=` a server of
+yours whose `/health` names the second), install the first, and start it with `-Deasypay.check=update` in
+`JAVA_TOOL_OPTIONS`: it takes the update by itself. Remove it in Windows' Settings, Apps.
 
 ## Build
 

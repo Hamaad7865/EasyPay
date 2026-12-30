@@ -2,7 +2,7 @@ import { Hono, type Context } from "hono";
 import { Pool } from "pg";
 import { attachDatabasePool } from "@neon/functions";
 import { createRemoteJWKSet, jwtVerify } from "jose";
-import { deployed, newest, published, releasesOf, stale, type Till } from "./till-release";
+import { deployed, newest, published, publishedWindows, releasesOf, stale, windowsFile, type Till, type WindowsTill } from "./till-release";
 import { otherStock, push, transfersOf } from "./till-transfers";
 import type { Db } from "./web/lib/stock-between";
 
@@ -270,30 +270,47 @@ function releaseFile(): string {
   if (set) return set === "off" ? "" : set;
   return process.env.NEON_BRANCH === "production" ? RELEASE_FILE : "";
 }
-let release: { at: number; ok: boolean; till: Till | null } | null = null;
+// One released file, kept as said above. Each has its own: a release with no
+// till for Windows in it says nothing about the tablets' one.
+function kept<T>(read: (text: string, releases: string | null) => T | null) {
+  let seen: { at: number; ok: boolean; till: T | null } | null = null;
+  return async (file: string): Promise<T | null> => {
+    const now = Date.now();
+    if (stale(now, seen)) {
+      const before = seen?.till ?? null;
+      // said first, so that the calls that arrive meanwhile do not all go and ask too
+      seen = { at: now, ok: false, till: before };
+      try {
+        const res = await fetch(file, { signal: AbortSignal.timeout(2500) });
+        if (res.ok) seen = { at: now, ok: true, till: read(await res.text(), releasesOf(file)) };
+      } catch {
+        // not reached, or too slow: what was kept stands
+      }
+    }
+    return seen?.till ?? null;
+  };
+}
+const releasedTill = kept(published);
+const releasedWindows = kept(publishedWindows);
 async function latestTill(): Promise<Till | null> {
   const file = releaseFile();
-  if (!file) return deployed(process.env);
-  const now = Date.now();
-  if (stale(now, release)) {
-    const kept = release?.till ?? null;
-    // said first, so that the calls that arrive meanwhile do not all go and ask too
-    release = { at: now, ok: false, till: kept };
-    try {
-      const res = await fetch(file, { signal: AbortSignal.timeout(2500) });
-      if (res.ok) release = { at: now, ok: true, till: published(await res.text(), releasesOf(file)) };
-    } catch {
-      // not reached, or too slow: what was kept stands
-    }
-  }
-  return newest(deployed(process.env), release?.till ?? null);
+  return newest(deployed(process.env), file ? await releasedTill(file) : null);
+}
+// The till for Windows: windows.json, beside till.json in the same release.
+// Named by a release alone, never by a deploy's settings.
+async function latestWindows(): Promise<WindowsTill | null> {
+  const file = releaseFile();
+  const beside = file ? windowsFile(file) : null;
+  return beside ? releasedWindows(beside) : null;
 }
 
 // minTill: the oldest till build still accepted (0: every build is).
 // till: the newest build there is to install, or null (the till's update key asks here).
-app.get("/health", async (c) =>
-  c.json({ ok: true, branch: process.env.NEON_BRANCH ?? "unknown", build: "v2-0082", minTill: Number(process.env.MIN_TILL_VERSION ?? "0") || 0, till: await latestTill() }),
-);
+// windows: the same for the till on a Windows computer.
+app.get("/health", async (c) => {
+  const [till, windows] = await Promise.all([latestTill(), latestWindows()]);
+  return c.json({ ok: true, branch: process.env.NEON_BRANCH ?? "unknown", build: "v2-0082", minTill: Number(process.env.MIN_TILL_VERSION ?? "0") || 0, till, windows });
+});
 
 // Tenant-scoped self check: only ever returns the caller's own rows.
 app.get("/me", async (c) => {

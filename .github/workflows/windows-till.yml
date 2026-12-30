@@ -1,0 +1,103 @@
+name: till (Windows)
+
+# Builds the till for Windows (windows/README.md): its tests, the installer, and
+# a start of the built program. On a push that touches it, to know that it
+# still builds. And from release-apk.yml, with production's addresses: that
+# run's installer is kept for a day, and is published beside the APK.
+#
+# Nothing here is signed: Windows asks nothing of an installer for one person
+# that the till itself has fetched, and the till holds the file to the SHA-256
+# its release says (till-release.ts, windows.json).
+on:
+  push:
+    paths:
+      - "windows/**"
+      - "android/app/src/main/**"
+      - "android/gradle/libs.versions.toml"
+      - "android/app/build.gradle.kts"
+      - ".github/workflows/windows-till.yml"
+  workflow_call:
+    inputs:
+      release:
+        description: Build it for shops, with production's addresses
+        type: boolean
+        default: false
+
+concurrency:
+  group: windows-till-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  # beside the installer, not before it: a release publishes only when both are done
+  tests:
+    name: the tests
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+      - working-directory: windows
+        run: ./gradlew.bat --no-daemon test --console=plain
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-till-tests
+          path: |
+            windows/build/reports/tests
+            windows/build/shots
+          retention-days: 3
+
+  installer:
+    name: the installer
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+      # production's addresses are repository variables, not secrets. A push has
+      # none written in: what it builds is thrown away and could sign in nowhere.
+      - name: production's addresses
+        if: inputs.release
+        shell: bash
+        env:
+          FUNCTION_URL: ${{ vars.TILL_FUNCTION_URL }}
+          AUTH_URL: ${{ vars.TILL_AUTH_URL }}
+          BACK_OFFICE_URL: ${{ vars.BACK_OFFICE_URL }}
+        run: |
+          case "$FUNCTION_URL" in https://*) ;; *) echo "::error::TILL_FUNCTION_URL is not set"; exit 1;; esac
+          case "$AUTH_URL" in https://*) ;; *) echo "::error::TILL_AUTH_URL is not set"; exit 1;; esac
+          printf 'functionUrl=%s\nauthUrl=%s\nbackOfficeUrl=%s\n' "$FUNCTION_URL" "$AUTH_URL" "${BACK_OFFICE_URL:-https://easypaypos.com}" > windows/local.properties
+      - name: build the installer
+        working-directory: windows
+        run: ./gradlew.bat --no-daemon packageMsi createDistributable -Prelease --console=plain
+      # the built program itself, started with a folder of its own: it draws its first screen, says so, and closes
+      - name: the built program starts
+        shell: bash
+        working-directory: windows
+        run: |
+          mkdir -p build/check
+          JAVA_TOOL_OPTIONS="-Deasypay.check=true -Deasypay.data=$(pwd -W)/build/check" timeout 120 "build/compose/binaries/main/app/EasyPay Till/EasyPay Till.exe" || true
+          cat build/check/check.txt
+      - name: the installer, under the name it is released by
+        shell: bash
+        run: |
+          mkdir out
+          cp windows/build/compose/binaries/main/msi/*.msi out/easypay-windows.msi
+          (cd out && sha256sum easypay-windows.msi | cut -d' ' -f1 | tee sha256)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: till-msi
+          path: out/
+          retention-days: 1
+          if-no-files-found: error

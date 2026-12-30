@@ -1,0 +1,37 @@
+feature/main/MainShell.kt
+<<<<
+    LaunchedEffect(Unit) { shell.lookForUpdate() }
+====
+    // and every hour after: a computer's till is left open for days
+    LaunchedEffect(Unit) { while (true) { shell.lookForUpdate(); delay(com.restopos.windows.NewVersion.EVERY) } }
+>>>>
+<<<<
+    fun lookForUpdate() = viewModelScope.launch { look() }
+====
+    fun lookForUpdate() = viewModelScope.launch { if (update.value !is Update.Fetching) look() }
+>>>>
+<<<<
+        update.value = Update.Fetching(r)
+====
+        update.value = Update.Fetching(r)
+        com.restopos.windows.NewVersion.again()
+>>>>
+<<<<
+                    is Download.Ready -> { update.value = Update.Ready(r, d.apk); updateSheet.value = true; return@launch }
+====
+                    // said in the strip under the bar, never over a sale that is being rung up
+                    is Download.Ready -> { update.value = Update.Ready(r, d.apk); return@launch }
+>>>>
+<<<<
+            if (settingUp) SettingUpStrip { shell.go(Screen.Settings) }
+====
+            val free = when (screen) {
+                Screen.Pay, Screen.Split -> false
+                Screen.Order -> orderUi.empty
+                Screen.Sell -> sell.ui.collectAsState().value.empty
+                else -> true
+            }
+            if (free)
+                com.restopos.windows.UpdateStrip(update.release.takeIf { update !is Update.Fetching }, update is Update.Ready) { shell.updateSheet.value = true }
+            if (settingUp) SettingUpStrip { shell.go(Screen.Settings) }
+>>>>

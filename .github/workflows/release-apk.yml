@@ -15,6 +15,12 @@ name: release the till (APK)
 # else to run. Release the till last: by then production's database and API
 # have to be ready for it.
 #
+# The till for Windows goes into the same release: its installer and
+# windows.json, which names it to Windows tills as till.json names the APK to
+# tablets. It is built beside the rest (windows-till.yml) and added last. If
+# it fails, the tablets have their release all the same: run its jobs again
+# (Re-run failed jobs), and until then Windows tills are offered nothing new.
+#
 # Started by pushing a tag named after the version in
 # android/app/build.gradle.kts ("v0.5.2" for versionName 0.5.2), or by hand
 # from the Actions tab. To release a new build: raise versionCode and
@@ -240,6 +246,16 @@ jobs:
           retention-days: 1
           if-no-files-found: error
 
+  # The till for Windows, tested and built meanwhile as well.
+  windows:
+    name: the till for Windows
+    needs: preflight
+    uses: ./.github/workflows/windows-till.yml
+    with:
+      release: true
+    permissions:
+      contents: read
+
   # Only once production has passed (its checks, the till's unit tests among
   # them, and all four steps) AND the APK is built and signed. A failed
   # production leaves the APK unpublished: no tablet is offered it.
@@ -321,4 +337,53 @@ jobs:
             echo "| \`LATEST_TILL_VERSION\` | \`$CODE\` |"
             echo "| \`LATEST_TILL_NAME\` | \`$NAME\` |"
             echo "| \`TILL_APK_URL\` | \`$url\` |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # Into the release the APK made, never one of its own: a tablet is told of
+  # the newest release's till.json, and a release without one would hide it.
+  # windows.json goes up last, once the file it names can be fetched.
+  publish-windows:
+    name: publish the till for Windows
+    needs: [publish, build, windows]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      NAME: ${{ needs.build.outputs.name }}
+      CODE: ${{ needs.build.outputs.code }}
+      TAG: ${{ needs.build.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: till-msi
+          path: out
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: windows.json, which build this is
+        run: |
+          (cd out && [ "$(sha256sum easypay-windows.msi | cut -d' ' -f1)" = "$(cat sha256)" ])
+          cp out/easypay-windows.msi "out/easypay-windows-$NAME.msi"
+          printf '{"version":%s,"name":"%s","url":"https://github.com/%s/releases/download/%s/easypay-windows-%s.msi","sha256":"%s"}\n' \
+            "$CODE" "$NAME" "$GITHUB_REPOSITORY" "$TAG" "$NAME" "$(cat out/sha256)" | tee out/windows.json
+          node -e '
+            const { publishedWindows, releasesOf } = require("./till-release.ts");
+            const file = "https://github.com/" + process.env.GITHUB_REPOSITORY + "/releases/latest/download/windows.json";
+            const till = publishedWindows(require("fs").readFileSync("out/windows.json", "utf8"), releasesOf(file));
+            if (!till) { console.log("::error::windows.json is not a build the till API would name: no Windows till would be offered this release."); process.exit(1); }
+            console.log("The till API will name build " + till.version + " (" + till.name + ") to Windows tills.");
+          '
+      - name: publish
+        run: |
+          gh release upload "$TAG" "out/easypay-windows-$NAME.msi" out/easypay-windows.msi --repo "$GITHUB_REPOSITORY" --clobber
+          gh release upload "$TAG" out/windows.json --repo "$GITHUB_REPOSITORY" --clobber
+          {
+            echo "## The till for Windows, $NAME, is published"
+            echo
+            echo "First install: https://github.com/$GITHUB_REPOSITORY/releases/latest/download/easypay-windows.msi"
+            echo
+            echo "Windows tills already installed are offered it by themselves, within about an hour."
           } >> "$GITHUB_STEP_SUMMARY"

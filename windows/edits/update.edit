@@ -1,8 +1,10 @@
 core/network/ApiClient.kt
 <<<<
         val till = res.body<com.restopos.core.network.dto.HealthResponse>().till ?: return null
+        return com.restopos.core.common.TillRelease(till.version, till.name, till.url)
 ====
-        // the server names the Android till's own file here; only an installer for Windows is one to offer
-        val till = res.body<com.restopos.core.network.dto.HealthResponse>().till
-            ?.takeIf { t -> t.url.substringBefore('?').let { it.endsWith(".exe", true) || it.endsWith(".msi", true) } } ?: return null
+        // `till` there is the Android till's; the installer for Windows has a name of its own. What the file must
+        // add up to goes with its address (AppUpdater reads it back).
+        val till = res.body<com.restopos.core.network.dto.HealthResponse>().windows ?: return null
+        return com.restopos.core.common.TillRelease(till.version, till.name, till.url + "#sha256=" + till.sha256)
 >>>>

@@ -1,0 +1,11 @@
+core/network/dto/Dtos.kt
+<<<<
+data class HealthResponse(val till: TillReleaseDto? = null)
+====
+data class HealthResponse(val windows: TillReleaseDto? = null)
+>>>>
+<<<<
+data class TillReleaseDto(val version: Int = 0, val name: String = "", val url: String = "")
+====
+data class TillReleaseDto(val version: Int = 0, val name: String = "", val url: String = "", val sha256: String = "")
+>>>>

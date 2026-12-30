@@ -33,7 +33,8 @@ feature/settings/SettingsScreen.kt|USB: plug its cable into the tablet. Bluetoot
 feature/settings/SettingsScreen.kt|Pair the printer in the tablet's Bluetooth settings.|Pair the printer in Windows' Bluetooth settings.
 feature/settings/SettingsScreen.kt|Plug the scanner into the tablet, or pair it in the tablet's Bluetooth settings|Plug the scanner into the computer, or pair it in Windows' Bluetooth settings
 feature/settings/SettingsScreen.kt|The page says whether each scanner is connected, and a barcode scanned there shows what it read.|A barcode scanned there shows what it read.
-feature/main/MainShell.kt|The first time, the tablet asks to let EasyPay install updates.|If Windows asks whether EasyPay may make changes, answer Yes.
+feature/main/MainShell.kt|The till closes for a few seconds and opens again on the start screen. Open sales, and what is waiting to be sent, are kept. The first time, the tablet asks to let EasyPay install updates.|The till closes for a minute or so while Windows installs it, and opens again by itself on the start screen. Open sales, and what is waiting to be sent, are kept.
+feature/main/MainShell.kt|this comes back when it is ready, and the key by the clock keeps its dot.|it says so under the top bar when it is ready, and the key by the clock keeps its dot.
 feature/main/MainShell.kt|This tablet would not open its installer|Windows would not open the installer
 feature/kds/KitchenMode.kt|This tablet would not open its installer|Windows would not open the installer
 feature/display/DisplayMode.kt|This tablet would not open its installer|Windows would not open the installer

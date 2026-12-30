@@ -1,5 +1,6 @@
 import org.jetbrains.compose.desktop.application.dsl.TargetFormat
 import java.util.Properties
+import java.util.UUID
 
 plugins {
     id("org.jetbrains.kotlin.jvm") version "2.2.20"
@@ -46,11 +47,19 @@ val takeTests = tasks.register("takeTests") {
     doLast { WindowsEdits(edits).apply { tests(from, tillTests.get().asFile); demo(demo, tillTests.get().asFile) } }
 }
 
+// -PtryName=...: the same program under another name, with its own folder, data and place in Windows' list, so
+// that an update can be tried on a computer whose real till is not to be touched. -PtryCode and -PtryVersion say
+// which build it is (README.md, "Its own update").
+val tryName = findProperty("tryName") as String?
+val program = tryName ?: "EasyPay Till"
+val code = findProperty("tryCode") as String? ?: tillCode
+val version = findProperty("tryVersion") as String? ?: tillVersion
+
 val buildConfig = layout.buildDirectory.dir("build-config")
 val writeBuildConfig = tasks.register("writeBuildConfig") {
     val debug = !project.hasProperty("release")
     val values = listOf("functionUrl", "authUrl", "backOfficeUrl", "relayUrl", "mailUrl").map { endpoint(it) }
-    inputs.property("values", values + tillCode + tillVersion + debug.toString())
+    inputs.property("values", values + code + version + program + debug.toString())
     outputs.dir(buildConfig)
     doLast {
         val (function, auth, office, relay, mail) = values
@@ -59,8 +68,9 @@ val writeBuildConfig = tasks.register("writeBuildConfig") {
             package com.restopos.app
             object BuildConfig {
                 const val DEBUG = $debug
-                const val VERSION_CODE = $tillCode
-                const val VERSION_NAME = "$tillVersion"
+                const val VERSION_CODE = $code
+                const val VERSION_NAME = "$version"
+                const val PROGRAM = "$program"
                 const val FUNCTION_URL = "$function"
                 const val AUTH_URL = "$auth"
                 const val BACK_OFFICE_URL = "$office"
@@ -128,8 +138,10 @@ compose.desktop {
             // -Pout=folder: built beside a till that is open, whose files cannot be written over
             (findProperty("out") as String?)?.let { outputBaseDir.set(layout.projectDirectory.dir(it)) }
             targetFormats(TargetFormat.Msi, TargetFormat.Exe)
-            packageName = "EasyPay Till"
-            packageVersion = tillVersion.let { if (it.startsWith("0.")) "1." + it.removePrefix("0.") else it }
+            packageName = program
+            // Windows Installer takes no 0.x, and refuses a version lower than the one installed: always one more
+            // than the till's own first number, so that 1.0.0 (2.0.0 here) still goes over 0.9.x (1.9.x)
+            packageVersion = version.split('.', limit = 2).let { "${it[0].toInt() + 1}.${it[1]}" }
             description = "EasyPay Till"
             vendor = "EasyPay"
             includeAllModules = true
@@ -138,7 +150,8 @@ compose.desktop {
                 shortcut = true
                 perUserInstall = true
                 menuGroup = "EasyPay"
-                upgradeUuid = "6f1d1f0e-3c0b-4a3e-9b53-7d8a1f2f5c11"
+                // what makes an installer an update of the one before it: never to be changed
+                upgradeUuid = if (tryName == null) "6f1d1f0e-3c0b-4a3e-9b53-7d8a1f2f5c11" else UUID.nameUUIDFromBytes(program.toByteArray()).toString()
                 iconFile.set(file("easypay.ico"))
             }
         }

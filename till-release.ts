@@ -62,6 +62,27 @@ export function newest(fromDeploy: Till | null, fromRelease: Till | null): Till 
   return fromRelease.version > fromDeploy.version ? fromRelease : fromDeploy;
 }
 
+// The till for Windows is released beside the APK, in the same release, and is
+// named by a file of its own there: windows.json, next to till.json. It is
+// told apart (GET /health, `windows`) because a tablet that was named an
+// installer for Windows would fetch it, and could do nothing with it.
+export type WindowsTill = Till & { sha256: string };
+
+// Where that file is: wherever till.json is. null when there is no such place.
+export function windowsFile(tillFile: string): string | null {
+  try { return new URL("windows.json", tillFile).href; } catch { return null; }
+}
+
+// The same rules as till.json, and two more: it names a .msi, and says that
+// file's SHA-256, which the till holds the download to before it opens it.
+export function publishedWindows(text: string, releases: string | null): WindowsTill | null {
+  const till = published(text, releases);
+  if (!till || !/\.msi$/i.test(till.url)) return null;
+  const { sha256 } = JSON.parse(text) as Record<string, unknown>;
+  if (typeof sha256 !== "string" || !/^[0-9a-f]{64}$/i.test(sha256)) return null;
+  return { ...till, sha256: sha256.toLowerCase() };
+}
+
 // Whether the file is to be read again: ten minutes after a read that worked,
 // one minute after one that did not, and at once when it was never read or
 // the clock has gone back.

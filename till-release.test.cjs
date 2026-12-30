@@ -3,7 +3,7 @@
 // of the two wins. Needs nothing but Node 24, which reads the .ts as it is:
 //   node till-release.test.cjs
 const assert = require('node:assert');
-const { published, deployed, newest, releasesOf, stale } = require('./till-release.ts');
+const { published, publishedWindows, windowsFile, deployed, newest, releasesOf, stale } = require('./till-release.ts');
 
 let n = 0;
 const ok = (name, fn) => { fn(); n++; console.log(`ok ${n} - ${name}`); };
@@ -51,6 +51,22 @@ ok('what is not the file is no build', () => {
 });
 ok('a name is kept short', () => {
   assert.strictEqual(published(file({ version: 6, name: 'n'.repeat(200), url: APK }), BASE).name.length, 40);
+});
+
+const MSI = BASE + 'v0.5.1/easypay-windows-0.5.1.msi';
+const SUM = 'ab'.repeat(32);
+ok("the till for Windows is named by a file beside the tablets' one", () => {
+  assert.strictEqual(windowsFile(FILE), 'https://github.com/Hamaad7865/EasyPay/releases/latest/download/windows.json');
+  assert.strictEqual(windowsFile('off'), null);
+  assert.deepStrictEqual(publishedWindows(file({ version: 6, name: '0.5.1', url: MSI, sha256: SUM.toUpperCase() }), BASE), { version: 6, name: '0.5.1', url: MSI, sha256: SUM });
+});
+ok('for Windows, only an installer of this repository with its SHA-256 is a build', () => {
+  const good = { version: 6, name: '0.5.1', url: MSI, sha256: SUM };
+  assert.ok(publishedWindows(file(good), BASE));
+  for (const bad of [{ url: APK }, { url: 'https://evil.example/a.msi' }, { url: MSI + '?x=.exe' }, { version: 0 }, { sha256: undefined }, { sha256: 'abc' }, { sha256: 'g'.repeat(64) }, { sha256: 6 }]) {
+    assert.strictEqual(publishedWindows(file({ ...good, ...bad }), BASE), null, JSON.stringify(bad));
+  }
+  for (const text of ['', 'Not Found', '[]', 'null']) assert.strictEqual(publishedWindows(text, BASE), null);
 });
 
 ok('what the deploy was told is read as before', () => {

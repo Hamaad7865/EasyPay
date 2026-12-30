@@ -1,0 +1,6 @@
+feature/kds/KitchenMode.kt
+<<<<
+        viewModelScope.launch { look() }
+====
+        viewModelScope.launch { while (true) { look(); delay(com.restopos.windows.NewVersion.EVERY) } }
+>>>>
