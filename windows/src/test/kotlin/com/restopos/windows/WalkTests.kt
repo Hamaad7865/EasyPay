@@ -154,22 +154,27 @@ class MorePagesTest {
         tap("Ceramic mug, Blue".let { "Cotton scarf, Red" }); tap("Denim jacket, M"); tap("Split"); wait(600); shot("split")
     }
     // Table 1 pays its check in two, then has another order: one line that opens to its bills, and one of its own
-    @Test fun splitReceipts() = Hand.at(Walk.till("bills", true), "split-receipts", 1280, 760) {
+    // Each check paid asks for its receipt, and the last answer brings the master receipt.
+    @Test fun splitReceipts() { val paper = Paper(); Hand.at(Walk.till("bills", true, paper), "split-receipts", 1280, 760) {
         fun quiet() { repeat(40) { if (all().any { "went to no printer" in it }) wait(250) } }
         fun pay() { wait(600); quiet(); tap("Exact"); tap("Charge", part = true) }
         fun check(n: Int) { val at = placeOf("Pay") { it.y > 300f && it.x > (n - 1) * 340f && it.x < n * 340f } ?: lost("check $n cannot be paid"); click(at.x, at.y); pay() }
         fun seat() { tap("Tables"); wait(500); tap("1"); tap("2", first = false); wait(500) }
+        fun printed(words: String) { repeat(60) { if (words in paper.words()) return; wait(120) }; lost("\"$words\" was not printed: ${paper.words()}") }
         openTheDay(); seat()
         tap("Cotton scarf, Red"); tap("Denim jacket, M"); tap("Split"); wait(600)
         tap("Denim jacket, M"); tap("Check 2"); wait(400)
-        check(2); until("Nothing on this check yet"); wait(600); check(1); until("Payment complete"); tap("Done", part = true); wait(800)
+        check(2); until("Print a receipt for this payment?"); shot("asked"); assertFalse("printed before the answer", "DM-T1-000001" in paper.words())
+        tap("Yes, print"); printed("DM-T1-000001"); until("Nothing on this check yet"); wait(600)
+        check(1); until("A master receipt for the whole order"); assertFalse("the master came before the answer", "Payment 1: Cash" in paper.words())
+        tap("No"); until("Payment complete"); printed("Payment 1: Cash"); printed("Payment 2: Cash"); shot("master"); tap("Done", part = true); wait(800)
         seat(); tap("Denim jacket, M"); wait(500); shot("second-order")
         tap("Pay"); pay(); until("Payment complete"); tap("Done", part = true); wait(600); quiet()
         tap("Receipts", first = true); wait(700); shot("receipts")
         tap("2 bills"); wait(500); shot("opened")
         until("Bill 1 of 2"); until("Bill 2 of 2"); assertTrue(all().toString(), all().any { it.startsWith("1st order at this table") } && all().any { it.startsWith("2nd order at this table") } && "Rs 3,540.00" in all())
         tap("2 bills"); wait(500); assertFalse("still open", "Bill 1 of 2" in all())
-    }
+    } }
     @Test fun refund() { val paper = Paper(); Hand.at(Walk.till("refund", true, paper), "refund") {
         openTheDay(); tap("Quick sale"); tap("Cotton scarf, Red"); tap("Pay"); wait(600); tap("Exact"); tap("Charge", part = true); until("Payment complete"); shot("done"); tap("Next sale")
         tap("Receipts", first = true); wait(500); tap("Cancel order"); wait(500); tap("Rung up by mistake"); shot("cancel"); tap("Cancel, give back", part = true); wait(1200); shot("cancelled")
