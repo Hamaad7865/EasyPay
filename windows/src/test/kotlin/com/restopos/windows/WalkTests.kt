@@ -53,6 +53,7 @@ class GiftReceiptTest {
         assertTrue(all().toString(), has("Cotton scarf, Red") && !has("Ceramic mug, Blue") && !has("Refund"))
         tap("Exchange"); until("Exchange · DM-T1-000001"); shot("exchanging")
         tap("Ceramic mug, Blue"); wait(400); shot("worth-less"); gone("Give back")
+        assertTrue(all().toString(), has("Still to add") && has("Rs 270.00") && has("Add more to exchange"))
         tap("Linen shirt"); tap("Navy"); tap("Add S / Navy"); wait(500); tap("Pay"); wait(600); shot("pay")
         tap("Exact"); tap("Charge", part = true); until("Exchange complete"); wait(800)
         assertEquals("used", kotlinx.coroutines.runBlocking { gifts().byCode(code) }?.status)

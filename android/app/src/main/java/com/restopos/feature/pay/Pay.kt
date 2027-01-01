@@ -903,7 +903,7 @@ fun PayScreen(vm: PayViewModel, onBack: () -> Unit, onSplit: () -> Unit, onFinis
                     ui.exchangeOf?.let { Row { T("Returned · $it", 14.sp, 700, V.GreenText); Gap(); T("− ${Money.format(ui.credit)}", 14.sp, 700, V.GreenText) } }
                     ui.edit?.takeIf { ui.net }?.let { e -> Row { T("Taken off · ${e.order}", 14.sp, 700, V.GreenText); Gap(); T("− ${Money.format(e.credit)}", 14.sp, 700, V.GreenText) } }
                     Row(Modifier.padding(top = 2.dp), verticalAlignment = Alignment.Bottom) {
-                        T(when { ui.giveBack > 0 -> "To give back"; ui.net -> "To pay"; ui.exchangeOf == null -> "Remaining"; ui.back > 0 -> "To give back"; ui.noteOut > 0 -> "On a credit note"; ui.shortBy > 0 -> "Short of the return"; else -> "To pay" }, 16.sp, 700)
+                        T(when { ui.giveBack > 0 -> "To give back"; ui.net -> "To pay"; ui.exchangeOf == null -> "Remaining"; ui.back > 0 -> "To give back"; ui.noteOut > 0 -> "On a credit note"; ui.shortBy > 0 -> "Still to add"; else -> "To pay" }, 16.sp, 700)
                         Gap()
                         T(Money.format(when { ui.giveBack > 0 -> ui.giveBack; ui.net -> ui.due; ui.exchangeOf == null -> ui.remaining; ui.back > 0 -> ui.back; ui.noteOut > 0 -> ui.noteOut; ui.shortBy > 0 -> ui.shortBy - ui.remaining; else -> ui.amount }), 26.sp, 800, spacing = (-0.5).sp)
                     }
