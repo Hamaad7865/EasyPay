@@ -15,8 +15,10 @@ public static class Win {
 '@
 Add-Type -AssemblyName System.Windows.Forms
 $here = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
-$ids = Get-CimInstance Win32_Process -Filter "Name='java.exe' or Name='javaw.exe'" |
-  Where-Object { $_.CommandLine -and $_.CommandLine.Replace('/', '\') -like "*$here*" } | ForEach-Object { $_.ProcessId }
+# run by Gradle it is a java.exe; packaged, a program of its own
+$ids = Get-CimInstance Win32_Process -Filter "Name='java.exe' or Name='javaw.exe' or Name like 'EasyPay%.exe'" |
+  Where-Object { if ($_.Name -like 'java*') { $_.CommandLine -and $_.CommandLine.Replace('/', '\').Contains("$here\") } else { $_.ExecutablePath -and $_.ExecutablePath.StartsWith("$here\", 'OrdinalIgnoreCase') } } |
+  ForEach-Object { $_.ProcessId }
 $till = @($ids | ForEach-Object { Get-Process -Id $_ -ErrorAction SilentlyContinue } | Where-Object { $_.MainWindowTitle -eq 'EasyPay Till' })
 if ($till.Count -ne 1) { [Console]::Error.WriteLine("the test till is not open"); exit 1 }
 $h = $till[0].MainWindowHandle
