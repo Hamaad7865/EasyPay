@@ -224,7 +224,7 @@ export default async function GiftReceiptsPage({ searchParams }: { searchParams:
             <input type="hidden" name="show" value={show} />
             <input name="q" defaultValue={q} placeholder="Gift receipt or receipt number" aria-label="Find a gift receipt" style={{ minWidth: 230 }} />
             <Submit className="btn-quiet btn-sm">Find</Submit>
-            <Glide as="span" className="seg" style={{ flexWrap: "wrap" }}>
+            <Glide as="span" className="seg">
               {TABS.map(([k, label]) => (
                 <Link key={k} href={`${PATH}?show=${k}`} className={!q && show === k ? "on" : undefined}>{label}</Link>
               ))}
