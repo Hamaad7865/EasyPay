@@ -24,8 +24,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.restopos.core.data.GiftReceipts
+import com.restopos.core.data.OrderOps
 import com.restopos.core.data.RefundLine
 import com.restopos.core.data.ReturnRules
+import com.restopos.core.database.GiftReceiptEntity
 import com.restopos.core.ui.Pos
 import com.restopos.core.ui.Toggle
 import java.time.LocalDate
@@ -67,28 +69,32 @@ private fun day(d: LocalDate): String = d.format(DateTimeFormatter.ofPattern("d 
 
 // Which of a sale's goods go on a gift receipt. Two gifts bought together get
 // a slip each: this is opened once for each of them.
-// lines: null for a sale that can only come back whole. onPrint: the picks, null for all of it.
+// onPrint: the picks, null for all of it.
 @Composable
-fun GiftPrintDialog(lines: List<RefundLine>?, last: LocalDate?, onPrint: (Map<String, Int>?) -> Unit, onDismiss: () -> Unit) {
-    val some = lines?.filter { it.left > 0 }
+fun GiftPrintDialog(g: OrderOps.Giftable, onPrint: (Map<String, Int>?) -> Unit, onDismiss: () -> Unit) {
+    val some = g.lines?.filter { it.left > 0 }
     var picks by remember { mutableStateOf<Map<String, Int>>(some?.associate { it.id to it.left } ?: emptyMap()) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Gift receipt") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                Text(
-                    "No prices are printed." + (last?.let { " It can be exchanged until ${day(it)}." } ?: "") +
+                if (!g.none) Text(
+                    "No prices are printed. It can be exchanged until ${day(g.until)}." +
                         if (some == null) " Everything on the receipt is on it." else if (some.size > 1 || some.any { it.left > 1000 }) " Take off what is not part of this gift." else "",
                     Modifier.padding(bottom = 8.dp), color = Pos.Text2, fontSize = 13.sp,
                 )
-                some?.forEach { l -> PickLine(l, picks[l.id] ?: 0, l.left, "On it", "Left out") { picks = picks + (l.id to it) } }
+                if (!g.none) some?.forEach { l -> PickLine(l, picks[l.id] ?: 0, l.left, "On it", "Left out") { picks = picks + (l.id to it) } }
+                if (g.leftOut.isNotEmpty()) Text(
+                    (if (g.none) "This shop gives no gift receipt for goods sold at a discount: " else "Not on it, sold at a discount: ") + g.leftOut.joinToString(", ") + ".",
+                    Modifier.padding(top = 8.dp), color = Pos.Warn, fontSize = 13.sp,
+                ) else if (g.none) Text("Everything on this receipt has already come back.", color = Pos.Warn, fontSize = 14.sp)
             }
         },
         confirmButton = {
-            Button(enabled = some == null || picks.values.any { it > 0 }, onClick = { onPrint(if (some == null) null else picks.filterValues { it > 0 }) }) { Text("Print gift receipt") }
+            if (!g.none) Button(enabled = some == null || picks.values.any { it > 0 }, onClick = { onPrint(if (some == null) null else picks.filterValues { it > 0 }) }) { Text("Print gift receipt") }
         },
-        dismissButton = { OutlinedButton(onClick = onDismiss) { Text("Cancel") } },
+        dismissButton = { OutlinedButton(onClick = onDismiss) { Text(if (g.none) "Close" else "Cancel") } },
     )
 }
 
@@ -96,33 +102,31 @@ fun GiftPrintDialog(lines: List<RefundLine>?, last: LocalDate?, onPrint: (Map<St
 // Whoever brings it is not who paid, so nothing here says what was paid, how,
 // or what else was bought, and no money goes back.
 @Composable
-internal fun GiftDetail(d: ReceiptDetail, code: GiftReceipts.Code, busy: Boolean, vm: ReceiptsViewModel, days: Int) {
+internal fun GiftDetail(d: ReceiptDetail, slip: GiftReceiptEntity, busy: Boolean, vm: ReceiptsViewModel) {
     val r = d.receipt
-    val now = remember { System.currentTimeMillis() }
-    val on = remember(d) { d.lines?.let { l -> GiftReceipts.picks(code, l.map { GiftReceipts.Sold(it.id, it.qty) }) } }
-    // what can still come back of what is on it; when the slip could not say, every line, and none of it picked
-    val lines = remember(d) { d.lines?.filter { it.left > 0 && (on == null || it.id in on) } }
-    fun most(l: RefundLine) = minOf(l.left, on?.get(l.id) ?: l.left)
-    var picks by remember(d) { mutableStateOf<Map<String, Int>>(if (on == null) emptyMap() else lines.orEmpty().associate { it.id to most(it) }) }
+    val on = remember(d) { GiftReceipts.read(slip.lines).associateBy { it.id } }
+    // what can still come back of what is on it: some may have come back on the sale's own receipt
+    val lines = remember(d) { d.lines?.filter { it.left > 0 && (on[it.id]?.left ?: 0) > 0 } }
+    fun most(l: RefundLine) = minOf(l.left, on[l.id]?.left ?: 0)
+    var picks by remember(d) { mutableStateOf<Map<String, Int>>(lines.orEmpty().associate { it.id to most(it) }) }
     var restock by remember { mutableStateOf(true) }
-    val can = d.canRefund && (lines == null || lines.isNotEmpty())
+    val void = slip.status == "void"
+    val can = !void && d.canRefund && slip.status == "open" && (lines == null || lines.isNotEmpty())
     AlertDialog(
         onDismissRequest = { vm.show(null) },
-        title = { Text("Gift receipt ${r.number}") },
+        title = { Text("Gift receipt ${slip.code}") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                GiftReceipts.lastDay(r.device_time, days)?.let { Text("Last exchange date ${day(it)}", Modifier.padding(bottom = 8.dp), color = Pos.Text2, fontSize = 13.sp) }
-                if (!can) Text("Everything on this gift receipt has already come back.", color = Pos.Warn, fontSize = 14.sp)
+                Text("From receipt ${r.number} · Last exchange date ${day(GiftReceipts.day(slip))}", Modifier.padding(bottom = 8.dp), color = Pos.Text2, fontSize = 13.sp)
+                if (void) Text("This gift receipt was cancelled" + (slip.void_reason?.takeIf { it.isNotBlank() }?.let { ": $it" } ?: "") + ". Nothing can be exchanged on it.", color = Pos.Warn, fontSize = 14.sp)
+                else if (!can) Text("Everything on this gift receipt has already come back.", color = Pos.Warn, fontSize = 14.sp)
                 else {
-                    if (ReturnRules.pastWindow(r.device_time, now, days)) Text(ReturnRules.windowText(r.device_time, now, days), Modifier.padding(bottom = 8.dp), color = Pos.Warn, fontSize = 13.sp)
-                    Text(
-                        if (lines == null) "Everything on it comes back." else if (on == null) "Add what comes back. Check that it is written on the slip." else "What comes back. Take off what the customer keeps.",
-                        Modifier.padding(bottom = 6.dp), color = Pos.Text2, fontSize = 13.sp,
-                    )
+                    if (remember { GiftReceipts.past(slip, System.currentTimeMillis()) }) Text("Its last exchange date has passed. Someone allowed to refund must approve.", Modifier.padding(bottom = 8.dp), color = Pos.Warn, fontSize = 13.sp)
+                    Text(if (lines == null) "Everything on it comes back." else "What comes back. Take off what the customer keeps.", Modifier.padding(bottom = 6.dp), color = Pos.Text2, fontSize = 13.sp)
                     lines?.forEach { l ->
                         PickLine(l, picks[l.id] ?: 0, most(l), "Comes back", "Kept") { picks = picks + (l.id to it) }
                         val swaps = d.swaps[l.id].orEmpty()
-                        if ((picks[l.id] ?: 0) > 0 && swaps.isNotEmpty()) SwapRow(swaps, busy) { v -> vm.swap(r.id, GiftReceipts.REASON, picks.filterValues { it > 0 }, restock, l.itemId!!, v.id, gift = true) }
+                        if ((picks[l.id] ?: 0) > 0 && swaps.isNotEmpty()) SwapRow(swaps, busy) { v -> vm.swap(r.id, GiftReceipts.REASON, picks.filterValues { it > 0 }, restock, l.itemId!!, v.id, gift = slip.id) }
                     }
                     RestockRow(restock) { restock = it }
                     Text("You ring up what the customer takes instead next. A gift receipt gives no cash back.", Modifier.padding(top = 10.dp), color = Pos.Text3, fontSize = 12.sp)
@@ -132,7 +136,7 @@ internal fun GiftDetail(d: ReceiptDetail, code: GiftReceipts.Code, busy: Boolean
         confirmButton = {
             if (can) Button(
                 enabled = !busy && (lines == null || picks.values.any { it > 0 }),
-                onClick = { vm.exchange(r.id, GiftReceipts.REASON, if (lines == null) null else picks.filterValues { it > 0 }, restock, gift = true) },
+                onClick = { vm.exchange(r.id, GiftReceipts.REASON, if (lines == null) null else picks.filterValues { it > 0 }, restock, gift = slip.id) },
             ) { Text("Exchange") }
         },
         dismissButton = { OutlinedButton(onClick = { vm.show(null) }) { Text("Close") } },

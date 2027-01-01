@@ -6,6 +6,6 @@
     "receipt.create", "refund.create", "payment.correct",
     "shift.open", "shift.close", "day.close", "drawer.count", "cash.move", "timeclock.punch",
     "kitchen.mark", "booking.upsert", "request.answer",
-    "deposit.create", "deposit.pay", "deposit.cancel", "deposit.give_back", "account.pay"
+    "deposit.create", "deposit.pay", "deposit.cancel", "deposit.give_back", "account.pay", "gift.print"
   ]
 }

@@ -60,9 +60,9 @@ data class CreditNoteDoc(
 )
 
 // A sale without its prices, for whoever is given the goods (core/data/
-// GiftReceipts): until when they can be exchanged, and the barcode that says
-// which sale and which of its goods.
-data class GiftDoc(val number: String, val code: String, val soldAt: Long, val lastDay: java.time.LocalDate, val lines: List<GiftLine>)
+// GiftReceipts): until when they can be exchanged, the shop's conditions, and
+// the slip's own number in bars.
+data class GiftDoc(val number: String, val code: String, val soldAt: Long, val lastDay: java.time.LocalDate, val lines: List<GiftLine>, val note: String = "")
 data class GiftLine(val qty: Int, val name: String)
 
 // A deposit's slip (server 0113): taken, paid on, or cancelled. title says
@@ -427,9 +427,6 @@ object Docs {
         return p.bytes()
     }
 
-    // whether a code prints in bars wide enough for any scanner: two dots or more
-    fun barsFit(code: String, paper: Paper): Boolean = (EscPos.barcodeModule(code, if (paper.columns <= 32) 384 else 576) ?: 0) >= 2
-
     // A gift receipt. It is no proof of what was paid, so it has no amount anywhere.
     fun gift(d: GiftDoc, shop: Shop, paper: Paper, logo: Raster? = null): ByteArray = giftPage(d, shop, paper, logo).bytes()
     internal fun giftPage(d: GiftDoc, shop: Shop, paper: Paper, logo: Raster? = null): EscPos {
@@ -444,7 +441,10 @@ object Docs {
         p.rule()
         d.lines.forEach { l -> p.wrapped("${qty(l.qty)} x ${l.name}") }
         p.rule()
-        p.wrapped("Bring this receipt to exchange. No cash refund. Items must be unused, with their original tag.")
+        // what to do with it, and then the shop's own conditions, each of its lines on a line of its own
+        val note = d.note.lines().map { it.trim() }.filter { it.isNotEmpty() }
+        p.wrapped(listOfNotNull("Bring this receipt to exchange.", note.firstOrNull()).joinToString(" "))
+        note.drop(1).forEach { p.wrapped(it) }
         p.line()
         p.barcode(d.code)
         p.end(paper)

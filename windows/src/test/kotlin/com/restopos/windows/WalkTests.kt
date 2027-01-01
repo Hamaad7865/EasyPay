@@ -32,28 +32,51 @@ class ShopSaleTest {
     } }
 }
 class GiftReceiptTest {
+    private fun Hand.printed(paper: Paper, words: String) { repeat(60) { if (words in paper.words()) return; wait(120) }; lost("\"$words\" was not printed: ${paper.words()}") }
+    private fun gifts() = com.restopos.windows.Injector.main!!.get<com.restopos.core.database.TillDatabase>().gifts()
+
     // Two things bought, one of them given away: its slip has no price, and brings back that one alone, for other goods only
     @Test fun gift() { val paper = Paper(); Hand.at(Walk.till("gift", false, paper), "gift-receipt", 1280, 760) {
-        fun printed(words: String) { repeat(60) { if (words in paper.words()) return; wait(120) }; lost("\"$words\" was not printed: ${paper.words()}") }
         openTheDay(); tap("Ceramic mug, Blue"); tap("Cotton scarf, Red"); tap("Pay"); wait(600)
         tap("Exact"); tap("Charge", part = true); until("Payment complete"); wait(600); shot("done")
         tap("Gift receipt"); until("Take off what is not part of this gift."); shot("which")
         val before = paper.words().length
         val mug = place("Ceramic mug, Blue"); val less = placeOf("−") { it.y in mug.y - 20..mug.y + 20 } ?: lost("no − beside the mug")
-        click(less.x, less.y); wait(); until("0 of 1"); tap("Print gift receipt"); printed("GIFT RECEIPT"); printed("DM-T1-000001G0Z"); wait(500)
+        click(less.x, less.y); wait(); until("0 of 1"); tap("Print gift receipt"); printed(paper, "GIFT RECEIPT"); printed(paper, "Bring this receipt to exchange."); wait(800)
         val slip = paper.words().substring(before)
-        assertTrue(slip, "1 x Cotton scarf, Red" in slip && "Last exchange date" in slip)
+        val code = Regex("GR[2-9A-Z]{8}").find(slip)?.value ?: lost("no number on $slip")
+        assertTrue(slip, "1 x Cotton scarf, Red" in slip && "Last exchange date" in slip && "DM-T1-000001" in slip)
         assertFalse("more than the gift, or a price, is on it: $slip", "Ceramic mug" in slip || "Rs" in slip || ".00" in slip)
         tap("Next sale"); wait(500)
-        scan("DM-T1-000001G0Z"); until("Gift receipt DM-T1-000001"); wait(400); shot("scanned")
+        scan("GR22222222"); until("does not know gift receipt GR22222222"); wait(4500)
+        scan(code); until("Gift receipt $code"); wait(400); shot("scanned")
         assertTrue(all().toString(), has("Cotton scarf, Red") && !has("Ceramic mug, Blue") && !has("Refund"))
         tap("Exchange"); until("Exchange · DM-T1-000001"); shot("exchanging")
         tap("Ceramic mug, Blue"); wait(400); shot("worth-less"); gone("Give back")
         tap("Linen shirt"); tap("Navy"); tap("Add S / Navy"); wait(500); tap("Pay"); wait(600); shot("pay")
         tap("Exact"); tap("Charge", part = true); until("Exchange complete"); wait(800)
+        assertEquals("used", kotlinx.coroutines.runBlocking { gifts().byCode(code) }?.status)
         tap("Next sale"); wait(500)
-        scan("DM-T1-000001G0Z"); until("Everything on this gift receipt has already come back."); shot("twice"); assertFalse(all().toString(), "Exchange" in all())
+        scan(code); until("Everything on this gift receipt has already come back."); shot("twice"); assertFalse(all().toString(), "Exchange" in all())
     } }
+
+    // The shop gives none for reduced goods, has its own conditions, and cancelled one of its slips
+    @Test fun settings() { val paper = Paper(); val till = Walk.till("gift-set", false, paper)
+        val db = com.restopos.windows.Injector.main!!.get<com.restopos.core.database.TillDatabase>()
+        kotlinx.coroutines.runBlocking {
+            val was = db.ops().settings()!!
+            val tenant = com.restopos.windows.Injector.main!!.get<com.restopos.core.sync.SessionStore>().tenantId()!!
+            db.ops().upsertSettings(com.restopos.core.database.SettingsEntity(tenant, was.trim().dropLast(1) + ""","giftDays":30,"giftDiscounted":"no","giftNote":"Tags must be on."}"""))
+        }
+        Hand.at(till, "gift-settings", 1280, 760) {
+            openTheDay(); tap("Cotton scarf, Red"); tap("Pay"); wait(600); tap("Exact"); tap("Charge", part = true); until("Payment complete"); wait(600)
+            tap("Gift receipt"); until("No prices are printed"); tap("Print gift receipt"); printed(paper, "Tags must be on."); wait(800)
+            assertTrue(paper.words(), java.time.LocalDate.now().plusDays(30).format(java.time.format.DateTimeFormatter.ofPattern("dd/MM/yyyy")) in paper.words())
+            val code = Regex("GR[2-9A-Z]{8}").find(paper.words())!!.value
+            kotlinx.coroutines.runBlocking { db.gifts().upsert(listOf(db.gifts().byCode(code)!!.copy(status = "void", void_reason = "Slip lost"))) }
+            tap("Next sale"); wait(500); scan(code); until("cancelled: Slip lost"); shot("cancelled"); assertFalse(all().toString(), "Exchange" in all())
+        }
+    }
 }
 class RestaurantOrderTest {
     @Test fun order() { val paper = Paper(); Hand.at(Walk.till("rest", true, paper), "restaurant") {

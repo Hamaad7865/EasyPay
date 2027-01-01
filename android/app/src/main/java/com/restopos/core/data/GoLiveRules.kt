@@ -15,7 +15,7 @@ object GoLiveRules {
         "receipt.create", "refund.create", "payment.correct",
         "shift.open", "shift.close", "day.close", "drawer.count", "cash.move", "timeclock.punch",
         "kitchen.mark", "booking.upsert", "request.answer",
-        "deposit.create", "deposit.pay", "deposit.cancel", "deposit.give_back", "account.pay",
+        "deposit.create", "deposit.pay", "deposit.cancel", "deposit.give_back", "account.pay", "gift.print",
     )
 
     // What was set up: stays in the queue, in its order, for the day the business is connected to the cloud.

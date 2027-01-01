@@ -56,6 +56,7 @@ import com.restopos.core.data.StaffMember
 import com.restopos.core.data.StaffSession
 import com.restopos.core.data.TicketRepository
 import com.restopos.core.database.CreditNoteEntity
+import com.restopos.core.database.GiftReceiptEntity
 import com.restopos.core.database.PaymentTypeEntity
 import com.restopos.core.database.ReceiptEntity
 import com.restopos.core.database.ReceiptPaymentEntity
@@ -104,8 +105,10 @@ data class ReceiptDetail(
     // a Premium MRA client's receipt: the QR code the MRA sent back (its PNG), shown
     // where the paper prints it; null for one the MRA has not answered for, or never had
     val mraQr: android.graphics.Bitmap? = null,
-    // opened by its gift receipt: what that slip says of it (GiftReceipts)
-    val gift: GiftReceipts.Code? = null,
+    // opened by its gift receipt: that slip (GiftReceipts)
+    val gift: GiftReceiptEntity? = null,
+    // what of it can go on a gift receipt; null when none can be given for it
+    val giftable: OrderOps.Giftable? = null,
 ) {
     val canRefund: Boolean get() = receipt.type == "sale" && (lines?.any { it.left > 0 } ?: (refunded == 0L))
 }
@@ -183,7 +186,7 @@ class ReceiptsViewModel @Inject constructor(
     fun can(permission: String) = staff.can(permission)
 
     // gift: the gift receipt it was opened by, if it was
-    fun show(r: ReceiptEntity?, gift: GiftReceipts.Code? = null) = viewModelScope.launch {
+    fun show(r: ReceiptEntity?, gift: GiftReceiptEntity? = null) = viewModelScope.launch {
         _open.value = r?.let {
             val row = db.ops().receipt(it.id) ?: it
             val doc = docs.decode(row.doc) ?: orders.docOf(row)
@@ -200,7 +203,9 @@ class ReceiptsViewModel @Inject constructor(
                 note = if (row.type == "refund") db.notes().ofRefund(row.id) else null,
                 onBill = if (row.type == "sale") db.accounts().bill(row.id)?.let { b -> (b.amount - b.paid - b.returned).coerceAtLeast(0) } ?: 0 else 0,
                 mraQr = if (fiscal is com.restopos.core.print.Fiscal.Qr) com.restopos.core.mra.MraQrPng.bitmap(mra) else null,
-                gift = gift?.takeIf { row.type == "sale" },
+                // as it is now: part of it may have come back since it was scanned
+                gift = gift?.let { g -> db.gifts().slip(g.id) ?: g },
+                giftable = if (gift == null && _retail.value) orders.giftable(row.id) else null,
             )
         }
     }
@@ -211,7 +216,7 @@ class ReceiptsViewModel @Inject constructor(
     // A returned line swapped for another size or colour with one tap (0109):
     // the exchange starts as Exchange starts it, and the variant goes on the
     // sale, which Sell opens on.
-    fun swap(id: String, reason: String, picks: Map<String, Int>?, restock: Boolean, itemId: String, variantId: String, gift: Boolean = false) =
+    fun swap(id: String, reason: String, picks: Map<String, Int>?, restock: Boolean, itemId: String, variantId: String, gift: String? = null) =
         run("Exchange started. What the customer takes instead is on the sale.") { by ->
             exchanges.start(id, reason, by, picks, restock, gift).mapCatching { draft ->
                 val item = db.catalog().item(itemId) ?: error("That product is no longer on sale")
@@ -231,16 +236,33 @@ class ReceiptsViewModel @Inject constructor(
     // may have issued it. A gift receipt's: what is on it, to be exchanged.
     fun scanned(code: String) = viewModelScope.launch {
         val store = session.storeId() ?: return@launch
-        val gift = GiftReceipts.parse(code)
-        val r = db.receipts().byNumber(store, gift?.number ?: code.trim())
+        GiftReceipts.code(code)?.let { gift(it, store); return@launch }
+        val r = db.receipts().byNumber(store, code.trim())
         if (r == null) {
             _message.value = "No receipt has the number $code. One older than 30 days is in the back office."
             Scanner.say(false, "No receipt · $code")
         } else {
             query.value = ""
             Scanner.say(true, "Found · ${r.number}")
-            show(r, gift)
+            show(r)
         }
+    }
+
+    // A gift receipt opens the sale it was made from. Any till of the branch
+    // takes one; another branch's goods are exchanged there.
+    private suspend fun gift(code: String, store: String) {
+        val slip = db.gifts().byCode(code)
+        val r = slip?.let { db.ops().receipt(it.receipt_id) }
+        val why = when {
+            slip == null -> "This till does not know gift receipt $code yet. Let it sync and scan it again."
+            slip.store_id != store -> "This gift receipt is from ${db.catalog().store(slip.store_id)?.name ?: "another branch"}. It is exchanged there."
+            r == null -> "The sale of gift receipt $code is not on this till. Scan it at the till that printed it."
+            else -> null
+        }
+        if (why != null) { _message.value = why; Scanner.say(false, "Gift receipt · $code"); return }
+        query.value = ""
+        Scanner.say(true, "Gift receipt · $code")
+        show(r, slip)
     }
 
     // Runs something that may need someone else's go-ahead. If it does, asks
@@ -269,7 +291,7 @@ class ReceiptsViewModel @Inject constructor(
     private val _exchanging = MutableStateFlow(false)
     val exchanging: StateFlow<Boolean> = _exchanging
     fun exchangeShown() { _exchanging.value = false }
-    fun exchange(id: String, reason: String, picks: Map<String, Int>?, restock: Boolean, gift: Boolean = false) =
+    fun exchange(id: String, reason: String, picks: Map<String, Int>?, restock: Boolean, gift: String? = null) =
         run("Exchange started. Ring up what the customer takes instead.") { by ->
             exchanges.start(id, reason, by, picks, restock, gift).onSuccess { _open.value = null; _exchanging.value = true }
         }
@@ -377,7 +399,7 @@ private fun Detail(d: ReceiptDetail, types: List<PaymentTypeEntity>, busy: Boole
     val policy by vm.policy.collectAsState()
     val days by vm.days.collectAsState()
     val refunds = policy == "refund"
-    d.gift?.let { GiftDetail(d, it, busy, vm, days); return }
+    d.gift?.let { GiftDetail(d, it, busy, vm); return }
     val now = remember { System.currentTimeMillis() }
     var gifting by remember { mutableStateOf(false) }
     var refunding by remember { mutableStateOf(false) }
@@ -478,7 +500,7 @@ private fun Detail(d: ReceiptDetail, types: List<PaymentTypeEntity>, busy: Boole
                 if (!look && d.canRefund && (refunds || d.onBill > 0 || (retail && exchange))) {
                     OutlinedButton(onClick = { refunding = true }, enabled = !busy) { Text(if (refunds) "Refund" else if (d.onBill > 0) "Return" else "Exchange", color = Pos.Pink) }
                 }
-                if (retail && !look && d.canRefund && !ReturnRules.pastWindow(r.device_time, now, days)) {
+                if (d.giftable != null && !look && d.canRefund) {
                     OutlinedButton(onClick = { gifting = true }, enabled = !busy) { Text("Gift receipt") }
                 }
                 Button(onClick = { vm.reprint(r.id) }, enabled = !busy) { Text("Print again") }
@@ -487,7 +509,7 @@ private fun Detail(d: ReceiptDetail, types: List<PaymentTypeEntity>, busy: Boole
         dismissButton = { OutlinedButton(onClick = { vm.show(null) }) { Text("Close") } },
     )
 
-    if (gifting) GiftPrintDialog(d.lines, GiftReceipts.lastDay(r.device_time, days), onPrint = { gifting = false; vm.printGift(r.id, it) }) { gifting = false }
+    if (gifting && d.giftable != null) GiftPrintDialog(d.giftable, onPrint = { gifting = false; vm.printGift(r.id, it) }) { gifting = false }
 
     if (refunding) {
         var reason by remember { mutableStateOf("") }

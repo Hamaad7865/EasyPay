@@ -287,6 +287,54 @@ const id = () => crypto.randomUUID();
       check('X4 a sale settled against a refund that is not there is on the Receipts page, with the reason', !p.error && p.says.includes('Rs 115 of it was settled as an exchange against refund SP1-R-NOWHERE, which is not there for that amount'), p.error || (p.says.match(/settled as an exchange[^.]*/) || [p.says.slice(0, 300)])[0]);
     }
 
+    // ---- gift receipts (migration 0167) ----
+    {
+      const exch = (await one(`select id from payment_types where tenant_id = $1 and kind = 'exchange' and deleted_at is null`, [shop.tid])).id;
+      const day = (n) => new Date(Date.now() + n * 86400000).toISOString().slice(0, 10);
+      const print = async (s, code, valid, line = 0) => {
+        const g = id();
+        await shop.push([op('gift.print', { id: g, code, receipt_id: s.rc, store_id: shop.store, device_id: shop.dev, valid_to: valid, printed_at: shop.at(4), lines: [{ ticket_line_id: s.ids[line], qty: 1000 }] })]);
+        return g;
+      };
+      const href = '/backoffice/gift-receipts';
+      p = await see(shop, href, {});
+      check('G1 Gift receipts opens with none yet, and says how one is made', !p.error && p.says.includes('No gift receipts to exchange') && stats(p.html)[0] === 'Printed this month: 0', p.error || p.says.slice(0, 200));
+      const g1 = await shop.sale([{ item_id: scarf }, { item_id: hat }], 23000);
+      await print(g1, 'GRSCARF234', day(14));
+      const lost = await print(g1, 'GRHATHAT23', day(14), 1);
+      const g2 = await shop.sale([{ item_id: scarf }], 11500);
+      const back = await print(g2, 'GRBACK2345', day(14));
+      await print(g2, 'GRGXNE2345', day(-1));
+      await shop.push([op('refund.create', { id: id(), refund_of: g2.rc, store_id: shop.store, device_id: shop.dev, number: 'SP1-R-GIFT', device_seq: 950, device_time: shop.at(3), reason: 'Exchange on a gift receipt',
+        lines: [{ ticket_line_id: g2.ids[0], qty: 1000 }], payments: [{ payment_type_id: exch, amount: 11500 }], gift: { id: back } })]);
+      await shop.sale([{ item_id: hat }], 11500, { payments: [{ payment_type_id: exch, amount: 11500, reference: 'SP1-R-GIFT' }] });
+      p = await see(shop, href, {});
+      let row = rowsOf(p.html).find((r) => r.includes('GRSCARF234'));
+      check('G2 a slip that can be exchanged is listed: what is on it and no more, and that it can be', !p.error && !!row && row.includes('1 × Scarf') && !row.includes('Hat') && row.includes('Can be exchanged') && !p.says.includes('GRBACK2345') && !p.says.includes('GRGXNE2345'), p.error || row);
+      // yesterday is last month's on the first of a month
+      const gone = day(-1).slice(0, 7) === day(0).slice(0, 7) ? 1 : 0;
+      check('G2 the month is counted at the top', stats(p.html).join(' | ') === `Printed this month: 4 | Exchanged this month: 1 | Expired this month: ${gone} | Can be exchanged now: 2`, stats(p.html).join(' | '));
+      p = await see(shop, href, { show: 'used' });
+      row = rowsOf(p.html).find((r) => r.includes('GRBACK2345'));
+      check('G3 the exchanged one is under Exchanged, with its refund', !p.error && !!row && row.includes('Exchanged SP1-R-GIFT'), p.error || row);
+      p = await see(shop, href, { show: 'expired' });
+      check('G3 and the one past its date under Expired, with nothing to cancel', !p.error && rowsOf(p.html).some((r) => r.includes('GRGXNE2345') && r.includes('Expired')) && !p.html.includes('name="reason"'), p.error);
+      await c.query(`select gift_receipt_void($1, $2, $3, 'slip lost')`, [shop.tid, shop.owner, lost]);
+      p = await see(shop, href, { show: 'void' });
+      row = rowsOf(p.html).find((r) => r.includes('GRHATHAT23'));
+      check('G4 a cancelled one says so, why and by whom', !p.error && !!row && row.includes('Cancelled slip lost · Owner'), p.error || row);
+      p = await see(shop, href, { q: 'grback' });
+      check('G5 one is found by its number whatever became of it', !p.error && rowsOf(p.html).length === 2 && p.says.includes('GRBACK2345'), p.error);
+      p = await see(shop, href, { tab: 'settings' });
+      check('G6 its settings: on, 14 days, discounted goods allowed, the conditions', !p.error && /name="giftReceipts" checked=""/.test(p.html) && /name="giftDays"[^>]*value="14"/.test(p.html) && /name="giftDiscounted" checked="" value="yes"/.test(p.html) && p.says.includes('No cash refund. Items must be unused'), p.error || (p.html.match(/<input[^>]*name="gift[^>]*>/g) || []).join());
+      const s = await shop.sale([{ item_id: scarf }], 11500);
+      await shop.push([op('refund.create', { id: id(), refund_of: s.rc, store_id: shop.store, device_id: shop.dev, number: 'SP1-R-GIFT2', device_seq: 951, device_time: shop.at(2), reason: 'Exchange on a gift receipt',
+        lines: [{ ticket_line_id: s.ids[0], qty: 1000 }], payments: [{ payment_type_id: exch, amount: 11500 }], gift: { id: lost } })]);
+      await shop.sale([{ item_id: hat }], 11500, { payments: [{ payment_type_id: exch, amount: 11500, reference: 'SP1-R-GIFT2' }] });
+      p = await see(shop, '/backoffice/receipts', { view: 'check' });
+      check('G7 goods taken on a slip that should not have been are on the Receipts page, with the reason', !p.error && p.says.includes('Exchanged on gift receipt GRHATHAT23, which is for another sale'), p.error || (p.says.match(/Exchanged on[^.]*/) || [])[0]);
+    }
+
     // ---- the return policy and credit notes (migration 0109) ----
     {
       const exch = (await one(`select id from payment_types where tenant_id = $1 and kind = 'exchange' and deleted_at is null`, [shop.tid])).id;
@@ -597,6 +645,8 @@ const id = () => crypto.randomUUID();
     check('R7 nor a Returns card', !p.html.includes('name="returns"'));
     p = await see(rest, '/backoffice/credit-notes', {});
     check('R8 a restaurant has no credit-notes', p.error === 'not found', p.error || 'it opened');
+    p = await see(rest, '/backoffice/gift-receipts', {});
+    check('R8 a restaurant has no gift receipts', p.error === 'not found', p.error || 'it opened');
     p = await see(rest, '/backoffice/deposits', {});
     check('R9 a restaurant has no deposits', p.error === 'not found', p.error || 'it opened');
     p = await see(rest, '/backoffice/promotions', {});

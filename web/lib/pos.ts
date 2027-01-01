@@ -476,6 +476,10 @@ export const AUTO_CLOSE_BUILD = 35;
 // older till sells and refunds with no points: nothing earned, nothing taken
 // back when goods come back.
 export const LOYALTY_BUILD = 33;
+
+// The till build from which a shop's gift receipts are given (migration 0167): an
+// older one prints none and cannot read one.
+export const GIFT_BUILD = 54;
 export const takesRequests = (t: { till_version: number | null; off: boolean }) => !t.off && t.till_version !== null && t.till_version >= REQUEST_BUILD;
 
 // What was asked of the tills, newest first. $1 tenant, $2 a till or null for

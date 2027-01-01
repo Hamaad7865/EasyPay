@@ -49,6 +49,13 @@ class MigrationsTest {
 
     // what the kitchen finished before the update is not shown as waiting to be served
     @Test fun a_till_on_39_starts_with_nothing_waiting_to_be_served() {
-        assertEquals(listOf("ALTER TABLE `kds_tickets` ADD COLUMN `served_at` INTEGER", "UPDATE `kds_tickets` SET `served_at` = `bumped_at`"), said(39))
+        assertEquals(listOf("ALTER TABLE `kds_tickets` ADD COLUMN `served_at` INTEGER", "UPDATE `kds_tickets` SET `served_at` = `bumped_at`"), said(39).take(2))
+    }
+
+    // the gift receipts other tills printed before this one updated are pulled (0167)
+    @Test fun a_till_on_40_keeps_gift_receipts_and_asks_for_those_already_printed() {
+        val run = said(40)
+        assertTrue("$run", run.first().startsWith("CREATE TABLE IF NOT EXISTS `gift_receipts`"))
+        assertEquals("UPDATE `sync_state` SET `cursor` = 0", run.last())
     }
 }

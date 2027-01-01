@@ -95,6 +95,7 @@ private fun what(type: String): String = when (type) {
     "deposit.cancel" -> "Deposit cancelled"
     "deposit.give_back" -> "Money given back on a deposit"
     "account.pay" -> "Payment on a customer account"
+    "gift.print" -> "Gift receipt printed"
     "drawer.count" -> "Drawer count"
     "timeclock.punch" -> "Clock in or out"
     "mra.record" -> "What was sent to the MRA"

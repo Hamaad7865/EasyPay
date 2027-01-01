@@ -425,7 +425,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Sea
                   <strong>Return window</strong>
                   <small>
                     Days after the sale inside which whoever is at the till may take goods back alone. After it, someone allowed to refund enters
-                    their PIN. 0: always.
+                    their PIN. 0: always. Gift receipts have their own days, under <Link href="/backoffice/gift-receipts?tab=settings">Gift receipts</Link>.
                   </small>
                 </div>
                 <label className="check" style={{ margin: 0 }}>

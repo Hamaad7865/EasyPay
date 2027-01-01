@@ -25,6 +25,11 @@ check("a shop has Import products and Barcode labels in its Catalog, after Produ
   assert.ok(!hrefs("restaurant").includes("/backoffice/items/labels"));
   assert.ok(!hrefs("restaurant").includes("/backoffice/items/import"));
 });
+check("a shop has Gift receipts, after Credit notes; a restaurant has not", () => {
+  const all = hrefs("retail");
+  assert.equal(all.indexOf("/backoffice/gift-receipts"), all.indexOf("/backoffice/credit-notes") + 1);
+  assert.ok(!hrefs("restaurant").includes("/backoffice/gift-receipts"));
+});
 check("on Barcode labels only Barcode labels is lit, not Products above it", () => {
   assert.deepEqual(lit("retail", "/backoffice/items/labels"), ["Barcode labels"]);
 });

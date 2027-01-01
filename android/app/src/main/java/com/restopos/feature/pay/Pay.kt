@@ -450,7 +450,7 @@ class PayViewModel @Inject constructor(
             edit = edit,
             loaded = true, gone = unpaid.isEmpty(), title = title, kind = kind,
             split = if (ex != null) "full" else split ?: cur.split, n = if (cur.loaded) cur.n else maxOf(2, t.covers ?: 2),
-            exchangeOf = ex?.number, credit = ex?.credit ?: 0, policy = if (ex?.gift == true) com.restopos.core.data.GiftReceipts.policy(settings.returns) else settings.returns,
+            exchangeOf = ex?.number, credit = ex?.credit ?: 0, policy = if (ex?.gift != null) com.restopos.core.data.GiftReceipts.policy(settings.returns) else settings.returns,
             noteType = if (settings.retail) db.notes().paymentType() else null,
             account = if (settings.accounts) {
                 val c = t.customer_id?.let { db.customers().customer(it) }
@@ -755,8 +755,8 @@ class PayViewModel @Inject constructor(
     }
 
     private suspend fun giftUntil(soldAt: Long): java.time.LocalDate? =
-        PosSettings.parse(db.ops().settings()).takeIf { it.retail }?.let { com.restopos.core.data.GiftReceipts.lastDay(soldAt, it.returnDays) }
-    suspend fun giftLines(d: PayDone) = orderOps.refundable(d.receiptId)
+        com.restopos.core.data.GiftReceipts.until(soldAt, PosSettings.parse(db.ops().settings()))
+    suspend fun giftable(d: PayDone) = orderOps.giftable(d.receiptId)
     fun printGift(d: PayDone, picks: Map<String, Int>?) = viewModelScope.launch {
         orderOps.printGift(d.receiptId, picks).fold({ Toaster.say("Gift receipt sent to printer") }, { Toaster.say(it.message) })
     }
@@ -1251,11 +1251,10 @@ private fun Done(d: PayDone, vm: PayViewModel, onFinish: () -> Unit) {
                 VBtn("WhatsApp", Modifier.weight(if (d.giftUntil != null) 1.25f else 1f), pad = 6.dp) {
                     scope.launch { vm.receiptText(d)?.let { text -> share(context, text, "Your receipt", d.phone, whatsapp = true)?.let { Toaster.say(it) } } }
                 }
-                d.giftUntil?.let { last ->
-                    var goods by remember { mutableStateOf<List<com.restopos.core.data.RefundLine>?>(null) }
-                    var gifting by remember { mutableStateOf(false) }
-                    VBtn("Gift receipt", Modifier.weight(1.25f), pad = 6.dp) { scope.launch { goods = vm.giftLines(d); gifting = true } }
-                    if (gifting) com.restopos.feature.receipts.GiftPrintDialog(goods, last, onPrint = { gifting = false; vm.printGift(d, it) }) { gifting = false }
+                if (d.giftUntil != null) {
+                    var goods by remember { mutableStateOf<com.restopos.core.data.OrderOps.Giftable?>(null) }
+                    VBtn("Gift receipt", Modifier.weight(1.25f), pad = 6.dp) { scope.launch { goods = vm.giftable(d) } }
+                    goods?.let { g -> com.restopos.feature.receipts.GiftPrintDialog(g, onPrint = { goods = null; vm.printGift(d, it) }) { goods = null } }
                 }
             }
             VBtn(

@@ -79,6 +79,13 @@ data class PosSettings(
     val returns: String = "exchange",
     val returnDays: Int = 7,
     val noteMonths: Int = 6,
+    // A shop's gift receipts (server 0167): given or not; how many days after
+    // the sale the goods can be exchanged on one; the conditions printed on it;
+    // and whether goods sold at a discount can be on one.
+    val giftReceipts: Boolean = true,
+    val giftDays: Int = GiftReceipts.DAYS,
+    val giftNote: String = GiftReceipts.NOTE,
+    val giftDiscounted: Boolean = true,
     // A shop's promotions (server 0110): days without a sale that make a
     // product a slow mover, and days a promotion may sit unsold before it
     // is flagged to be reduced again.
@@ -200,6 +207,10 @@ data class PosSettings(
                 returns = if (d.str("businessType") != "retail") "refund" else d.str("returns")?.takeIf { it == "exchange" || it == "credit" || it == "refund" } ?: "exchange",
                 returnDays = runCatching { d["returnDays"]?.jsonPrimitive?.intOrNull }.getOrNull()?.takeIf { it in 0..365 } ?: 7,
                 noteMonths = runCatching { d["noteMonths"]?.jsonPrimitive?.intOrNull }.getOrNull()?.takeIf { it in 0..36 } ?: 6,
+                giftReceipts = d.str("giftReceipts") != "off",
+                giftDays = runCatching { d["giftDays"]?.jsonPrimitive?.intOrNull }.getOrNull()?.takeIf { it in 1..365 } ?: GiftReceipts.DAYS,
+                giftNote = d.str("giftNote")?.trim()?.take(300) ?: GiftReceipts.NOTE,
+                giftDiscounted = d.str("giftDiscounted") != "no",
                 slowMoverDays = runCatching { d["slowMoverDays"]?.jsonPrimitive?.intOrNull }.getOrNull()?.takeIf { it in 1..365 } ?: 30,
                 promoStillDays = runCatching { d["promoStillDays"]?.jsonPrimitive?.intOrNull }.getOrNull()?.takeIf { it in 1..365 } ?: 14,
                 dueReminder = runCatching { d["dueReminderMinutes"]?.jsonPrimitive?.intOrNull }.getOrNull()?.takeIf { it in 1..120 } ?: 0,

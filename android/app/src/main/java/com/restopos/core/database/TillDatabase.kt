@@ -74,12 +74,13 @@ import androidx.room.RoomDatabase
         FloorElementEntity::class,
         ItemPictureEntity::class,
         CreditNoteEntity::class,
+        GiftReceiptEntity::class,
         PromotionEntity::class,
         DepositEntity::class, DepositLineEntity::class, DepositPaymentEntity::class,
         AccountBillEntity::class, AccountPaymentEntity::class, AccountPaymentLineEntity::class,
         MraInvoiceEntity::class,
     ],
-    version = 40,
+    version = 41,
     exportSchema = true,
 )
 abstract class TillDatabase : RoomDatabase() {
@@ -101,6 +102,7 @@ abstract class TillDatabase : RoomDatabase() {
     abstract fun pictures(): PictureDao
     abstract fun displayPictures(): DisplayPictureDao
     abstract fun notes(): CreditNoteDao
+    abstract fun gifts(): GiftReceiptDao
     abstract fun promotions(): PromotionDao
     abstract fun deposits(): DepositDao
     abstract fun accounts(): AccountDao

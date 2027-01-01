@@ -52,6 +52,8 @@ const CLEARED = [
   'receipt_lines', 'receipts', 'ticket_line_taxes', 'ticket_line_modifiers', 'ticket_lines', 'tickets',
   'timeclock_punches', 'shifts',
   'credit_notes', 'deposits', 'deposit_lines', 'deposit_payments',
+  // a shop's gift receipts (0167)
+  'gift_receipts',
   'account_bills', 'account_payments', 'account_payment_lines',
   'invoices', 'invoice_lines', 'invoice_payments',
 ];

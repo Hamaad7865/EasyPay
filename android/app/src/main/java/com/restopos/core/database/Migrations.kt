@@ -528,11 +528,23 @@ object Migrations {
         }
     }
 
+    // 41: a shop's gift receipts (server 0167), kept as they are printed.
+    // Pull again from the start, so those other tills printed before this one
+    // updated arrive too.
+    val V40_V41 = object : Migration(40, 41) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("CREATE TABLE IF NOT EXISTS `gift_receipts` (`id` TEXT NOT NULL, `tenant_id` TEXT NOT NULL, `store_id` TEXT NOT NULL, `device_id` TEXT NOT NULL, `code` TEXT NOT NULL, `receipt_id` TEXT NOT NULL, `valid_to` TEXT NOT NULL, `lines` TEXT NOT NULL, `status` TEXT NOT NULL, `void_reason` TEXT, `printed_by` TEXT, `printed_at` INTEGER NOT NULL, `server_seq` INTEGER, PRIMARY KEY(`id`))")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_gift_receipts_code` ON `gift_receipts` (`code`)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_gift_receipts_receipt_id` ON `gift_receipts` (`receipt_id`)")
+            db.execSQL("UPDATE `sync_state` SET `cursor` = 0")
+        }
+    }
+
     // Every step, in order: what the database builder is given (AppModule).
     val ALL = listOf(
         V1_V2, V2_V3, V3_V4, V4_V5, V5_V6, V6_V7, V7_V8, V8_V9, V9_V10, V10_V11, V11_V12, V12_V13, V13_V14, V14_V15,
         V15_V16, V16_V17, V17_V18, V18_V19, V19_V20, V20_V21, V21_V22, V22_V23, V23_V24, V24_V25, V25_V26, V26_V27,
         V27_V28, V28_V29, V29_V30, V30_V31, V31_V32, V32_V33, V33_V34, V34_V35, V35_V36, V36_V37, V37_V38, V38_V39,
-        V39_V40,
+        V39_V40, V40_V41,
     )
 }

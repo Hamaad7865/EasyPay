@@ -1,68 +1,85 @@
 package com.restopos.core.data
 
+import com.restopos.core.database.GiftReceiptEntity
+import com.restopos.core.database.ReceiptEntity
+import com.restopos.core.database.ReceiptLineEntity
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.put
+import java.security.SecureRandom
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 
 // A gift receipt: a sale's receipt without its prices, for whoever is given
-// the goods to exchange them with. Nothing is recorded for one. It is the
-// sale's own number, marked as a gift, and which of its lines are on the slip,
-// all in the barcode; so any till that knows the sale can exchange from it,
-// and what was already brought back is known from the sale itself.
-//
-//   S1-T1-000123G      everything on the receipt
-//   S1-T1-000123G0Z2   the second line all of it, two of the third
-//   S1-T1-000123G-     some of it, but the paper has no room to say which
-//
-// One character a line, in the order of the order lines' ids: the ids are
-// made in time order on the till that sold, and are the same on every till.
+// the goods to exchange them with. Each one printed has its own number, which
+// is its barcode, and is kept (server 0167): what is on it, until when it can
+// be exchanged, and what of it has come back. So the back office can list
+// them, and cancel one that was lost or printed by mistake.
 object GiftReceipts {
     const val REASON = "Exchange on a gift receipt"
-    private const val DIGITS = "0123456789ABCDEFGHIJKLMNOPQRSTUV"
-    private const val ALL = 'Z'
-    private const val UNSAID = "-"
-    private val CODE = Regex("^(.+-\\d+)G([0-9A-VZ]*|-)$")
+    // the conditions printed when the shop has written none of its own
+    const val NOTE = "No cash refund. Items must be unused, with their original tag."
+    const val DAYS = 14
 
-    // number: the sale's receipt; picks: what is on the slip, as coded
-    data class Code(val number: String, val picks: String)
-    data class Sold(val id: String, val qty: Int)
+    // No letter or digit that is read as another (I and 1, O and 0), for when
+    // the bars are torn and the number is typed. Short enough for 58 mm paper.
+    private const val LETTERS = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
+    private val CODE = Regex("^GR[$LETTERS]{8}$")
+    private val random = SecureRandom()
+    fun newCode(): String = "GR" + String(CharArray(8) { LETTERS[random.nextInt(LETTERS.length)] })
 
-    // A scanner may send small letters for capitals.
-    fun parse(scanned: String): Code? = CODE.find(scanned.trim().uppercase())?.let { Code(it.groupValues[1], it.groupValues[2]) }
+    // The code, if what was scanned is a gift receipt's. A scanner may send small letters for capitals.
+    fun code(scanned: String): String? = scanned.trim().uppercase().takeIf { CODE.matches(it) }
 
-    // picks: order line id to quantity, in thousandths; null: the whole receipt.
-    // fits: whether the paper prints a code in bars a scanner reads well.
-    fun code(number: String, lines: List<Sold>, picks: Map<String, Int>?, fits: (String) -> Boolean = { true }): String {
-        val whole = number + "G"
-        if (picks == null || lines.all { (picks[it.id] ?: 0) >= it.qty }) return whole
-        val said = lines.sortedBy { it.id }.map { l ->
-            val q = picks[l.id] ?: 0
-            when {
-                q >= l.qty -> ALL
-                q % 1000 == 0 && q / 1000 < DIGITS.length -> DIGITS[q / 1000]
-                else -> return whole + UNSAID
-            }
-        }.joinToString("").trimEnd('0')
-        return (whole + said).takeIf(fits) ?: (whole + UNSAID)
-    }
+    // One line of a slip: the order line it is, and how much of it is on the
+    // slip and has come back, in thousandths.
+    data class Line(val id: String, val name: String, val qty: Int, val back: Int = 0) { val left: Int get() = (qty - back).coerceAtLeast(0) }
 
-    // What of the sale the slip is for, line id to quantity. Null when the slip
-    // could not say, or does not match the sale: the cashier picks by hand.
-    fun picks(code: Code, lines: List<Sold>): Map<String, Int>? {
-        if (code.picks.isEmpty()) return lines.associate { it.id to it.qty }
-        if (code.picks == UNSAID || code.picks.length > lines.size) return null
-        return lines.sortedBy { it.id }.zip(code.picks.toList()).mapNotNull { (l, c) ->
-            val q = if (c == ALL) l.qty else minOf(DIGITS.indexOf(c) * 1000, l.qty)
-            if (q > 0) l.id to q else null
-        }.toMap()
+    fun write(lines: List<Line>): String = buildJsonArray {
+        lines.forEach { l -> add(buildJsonObject { put("line", l.id); put("name", l.name); put("qty", l.qty); put("back", l.back) }) }
+    }.toString()
+
+    fun read(lines: String): List<Line> = runCatching {
+        Json.parseToJsonElement(lines).jsonArray.map { e ->
+            val o = e.jsonObject
+            Line(o["line"]?.jsonPrimitive?.contentOrNull ?: "", o["name"]?.jsonPrimitive?.contentOrNull ?: "Item", o["qty"]!!.jsonPrimitive.int, o["back"]?.jsonPrimitive?.int ?: 0)
+        }
+    }.getOrDefault(emptyList())
+
+    // The slip once these came back on it (order line id to quantity; null: all
+    // of it), as the server works it out: nothing left, and it is used up.
+    fun after(slip: GiftReceiptEntity, back: Map<String, Int>?): GiftReceiptEntity {
+        val lines = read(slip.lines).map { l -> l.copy(back = if (back == null) l.qty else minOf(l.qty, l.back + (back[l.id] ?: 0))) }
+        return slip.copy(lines = write(lines), status = if (slip.status == "open" && lines.all { it.left == 0 }) "used" else slip.status)
     }
 
     // A gift receipt never gives money back: a shop that refunds holds it to an
     // exchange worth at least as much; the two other policies stand as they are.
     fun policy(returns: String): String = if (returns == "refund") "exchange" else returns
 
-    // The last day it can be exchanged without asking anyone; null where every
-    // return has to be allowed (a window of 0), and no gift receipt is offered.
-    fun lastDay(soldAt: Long, days: Int, zone: ZoneId = ZoneId.systemDefault()): LocalDate? =
-        if (days <= 0) null else Instant.ofEpochMilli(soldAt).atZone(zone).toLocalDate().plusDays(days.toLong())
+    // The last day a sale's goods can be exchanged on a gift receipt.
+    fun lastDay(soldAt: Long, days: Int, zone: ZoneId = ZoneId.systemDefault()): LocalDate =
+        Instant.ofEpochMilli(soldAt).atZone(zone).toLocalDate().plusDays(days.toLong())
+
+    // Until when one can be given for a sale; null when it no longer can, or the shop gives none.
+    fun until(soldAt: Long, settings: PosSettings, now: Long = System.currentTimeMillis(), zone: ZoneId = ZoneId.systemDefault()): LocalDate? =
+        if (!settings.retail || !settings.giftReceipts) null
+        else lastDay(soldAt, settings.giftDays, zone).takeIf { !it.isBefore(Instant.ofEpochMilli(now).atZone(zone).toLocalDate()) }
+
+    // Whether the date printed on a slip has passed: the day itself still counts.
+    fun past(slip: GiftReceiptEntity, now: Long, zone: ZoneId = ZoneId.systemDefault()): Boolean =
+        Instant.ofEpochMilli(now).atZone(zone).toLocalDate().isAfter(day(slip))
+    fun day(slip: GiftReceiptEntity): LocalDate = LocalDate.parse(slip.valid_to)
+
+    // Whether a line was sold below its price: on its own, or by a discount on
+    // the whole sale. Points the customer paid with are no discount of the shop's.
+    fun discounted(sale: ReceiptEntity, line: ReceiptLineEntity): Boolean =
+        sale.discount_total - sale.points_used > 0 || (line.list_price ?: 0) > line.unit_price
 }
