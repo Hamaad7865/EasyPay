@@ -779,6 +779,7 @@ fun MainShell(
                     Screen.Sell -> RetailSellScreen(
                         sell, more, onPay = { shell.go(Screen.Pay) }, onFast = { fast() }, onReceipts = { shell.go(Screen.Receipts) },
                         onReceipt = { id -> receipts.showId(id); shell.go(Screen.Receipts) }, onStock = { shell.go(Screen.StockCheck) },
+                        onGift = { code -> receipts.scanned(code); shell.go(Screen.Receipts) },
                         onNote = { number -> pay.noteScanned(number); shell.go(Screen.Pay) },
                         onDeposits = { number -> deposits.query.value = ""; number?.let { deposits.openNumber(it) }; shell.go(Screen.Deposits) },
                         onAccounts = { shell.go(Screen.Accounts) },

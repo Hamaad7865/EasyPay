@@ -59,6 +59,12 @@ data class CreditNoteDoc(
     val fromLabel: String = "From exchange of",
 )
 
+// A sale without its prices, for whoever is given the goods (core/data/
+// GiftReceipts): until when they can be exchanged, and the barcode that says
+// which sale and which of its goods.
+data class GiftDoc(val number: String, val code: String, val soldAt: Long, val lastDay: java.time.LocalDate, val lines: List<GiftLine>)
+data class GiftLine(val qty: Int, val name: String)
+
 // A deposit's slip (server 0113): taken, paid on, or cancelled. title says
 // which; the goods held, what they come to, what is paid and left to pay,
 // the date to collect by, and what happens if they are not collected. The
@@ -419,6 +425,30 @@ object Docs {
         p.barcode(d.number)
         p.end(paper)
         return p.bytes()
+    }
+
+    // whether a code prints in bars wide enough for any scanner: two dots or more
+    fun barsFit(code: String, paper: Paper): Boolean = (EscPos.barcodeModule(code, if (paper.columns <= 32) 384 else 576) ?: 0) >= 2
+
+    // A gift receipt. It is no proof of what was paid, so it has no amount anywhere.
+    fun gift(d: GiftDoc, shop: Shop, paper: Paper, logo: Raster? = null): ByteArray = giftPage(d, shop, paper, logo).bytes()
+    internal fun giftPage(d: GiftDoc, shop: Shop, paper: Paper, logo: Raster? = null): EscPos {
+        val p = page(paper)
+        p.head(shop, logo)
+        p.rule()
+        p.align(EscPos.Align.Center).bold(true).big(true).line("GIFT RECEIPT").big(false).bold(false).align(EscPos.Align.Left)
+        p.rule()
+        p.row("Receipt", d.number)
+        p.row("Sold", stamp(d.soldAt).substringBefore(' '))
+        p.bold(true).row("Last exchange date", d.lastDay.format(java.time.format.DateTimeFormatter.ofPattern("dd/MM/yyyy", Locale.US))).bold(false)
+        p.rule()
+        d.lines.forEach { l -> p.wrapped("${qty(l.qty)} x ${l.name}") }
+        p.rule()
+        p.wrapped("Bring this receipt to exchange. No cash refund. Items must be unused, with their original tag.")
+        p.line()
+        p.barcode(d.code)
+        p.end(paper)
+        return p
     }
 
     fun deposit(d: DepositDoc, shop: Shop, paper: Paper, decimals: Int, logo: Raster? = null, openDrawer: Boolean = false): ByteArray {

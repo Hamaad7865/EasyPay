@@ -31,6 +31,30 @@ class ShopSaleTest {
         listOf("DM-T1-R000002", "Exchange, to the new sale", "DM-T1-000003", "Returned goods").forEach { assertTrue("$it was not printed", it in paper.words()) }
     } }
 }
+class GiftReceiptTest {
+    // Two things bought, one of them given away: its slip has no price, and brings back that one alone, for other goods only
+    @Test fun gift() { val paper = Paper(); Hand.at(Walk.till("gift", false, paper), "gift-receipt", 1280, 760) {
+        fun printed(words: String) { repeat(60) { if (words in paper.words()) return; wait(120) }; lost("\"$words\" was not printed: ${paper.words()}") }
+        openTheDay(); tap("Ceramic mug, Blue"); tap("Cotton scarf, Red"); tap("Pay"); wait(600)
+        tap("Exact"); tap("Charge", part = true); until("Payment complete"); wait(600); shot("done")
+        tap("Gift receipt"); until("Take off what is not part of this gift."); shot("which")
+        val before = paper.words().length
+        val mug = place("Ceramic mug, Blue"); val less = placeOf("−") { it.y in mug.y - 20..mug.y + 20 } ?: lost("no − beside the mug")
+        click(less.x, less.y); wait(); until("0 of 1"); tap("Print gift receipt"); printed("GIFT RECEIPT"); printed("DM-T1-000001G0Z"); wait(500)
+        val slip = paper.words().substring(before)
+        assertTrue(slip, "1 x Cotton scarf, Red" in slip && "Last exchange date" in slip)
+        assertFalse("more than the gift, or a price, is on it: $slip", "Ceramic mug" in slip || "Rs" in slip || ".00" in slip)
+        tap("Next sale"); wait(500)
+        scan("DM-T1-000001G0Z"); until("Gift receipt DM-T1-000001"); wait(400); shot("scanned")
+        assertTrue(all().toString(), has("Cotton scarf, Red") && !has("Ceramic mug, Blue") && !has("Refund"))
+        tap("Exchange"); until("Exchange · DM-T1-000001"); shot("exchanging")
+        tap("Ceramic mug, Blue"); wait(400); shot("worth-less"); gone("Give back")
+        tap("Linen shirt"); tap("Navy"); tap("Add S / Navy"); wait(500); tap("Pay"); wait(600); shot("pay")
+        tap("Exact"); tap("Charge", part = true); until("Exchange complete"); wait(800)
+        tap("Next sale"); wait(500)
+        scan("DM-T1-000001G0Z"); until("Everything on this gift receipt has already come back."); shot("twice"); assertFalse(all().toString(), "Exchange" in all())
+    } }
+}
 class RestaurantOrderTest {
     @Test fun order() { val paper = Paper(); Hand.at(Walk.till("rest", true, paper), "restaurant") {
         openTheDay(); tap("2"); tap("3"); wait(500); shot("order")

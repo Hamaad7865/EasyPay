@@ -102,11 +102,12 @@ private const val BARS = "M4 6v12M8 6v12M11 6v12M15 6v12M18 6v12M20 6v12"
 // more: the till's cash drawer, behind the More sheet's drawer and cash keys.
 // onReceipts: where a refund or an exchange starts. onReceipt: a receipt's
 // barcode was scanned here; its id goes to the Receipts screen, which opens it.
+// onGift: a gift receipt's barcode was scanned; the Receipts screen reads it.
 // onNote: a credit note's slip was scanned here; its number goes to Pay.
 // onFast: the sale paid in cash, the exact amount, without the payment screen.
 @Composable
 // onDeposits: the Deposits screen, on the deposit whose slip was scanned if any (0113).
-fun RetailSellScreen(vm: RetailViewModel, more: MoreViewModel, onPay: () -> Unit, onFast: () -> Unit, onReceipts: () -> Unit, onReceipt: (String) -> Unit, onStock: () -> Unit, onNote: (String) -> Unit = {}, onDeposits: (String?) -> Unit = {}, onAccounts: () -> Unit = {}) {
+fun RetailSellScreen(vm: RetailViewModel, more: MoreViewModel, onPay: () -> Unit, onFast: () -> Unit, onReceipts: () -> Unit, onReceipt: (String) -> Unit, onStock: () -> Unit, onNote: (String) -> Unit = {}, onDeposits: (String?) -> Unit = {}, onAccounts: () -> Unit = {}, onGift: (String) -> Unit = {}) {
     val ui by vm.ui.collectAsState()
     val picking by vm.picking.collectAsState()
     val asking by vm.asking.collectAsState()
@@ -116,7 +117,7 @@ fun RetailSellScreen(vm: RetailViewModel, more: MoreViewModel, onPay: () -> Unit
     var noting by remember { mutableStateOf<SaleLine?>(null) }
     LaunchedEffect(Unit) { vm.open() }
     // while this screen is open, a scanned barcode rings its product up, and a receipt's opens the receipt
-    LaunchedEffect(Unit) { Scanner.codes.collect { vm.scanned(it, onReceipt, onNote, onDeposit = { n -> onDeposits(n) }) } }
+    LaunchedEffect(Unit) { Scanner.codes.collect { vm.scanned(it, onReceipt, onNote, onDeposit = { n -> onDeposits(n) }, onGift = onGift) } }
 
     // On a screen that is not tall (a 10-inch, where the till is drawn larger: core/ui/ScreenFit)
     // the sale gives way, as an order's does: its head, its keys and Pay are a little

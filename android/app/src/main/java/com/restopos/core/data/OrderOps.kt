@@ -387,6 +387,22 @@ class OrderOps @Inject constructor(
         docs.print(docFor(r).copy(fiscal = fiscalOf(r.id))).getOrThrow()
     }
 
+    // The sale without its prices, for whoever is given the goods to exchange
+    // them with (GiftReceipts). picks: what is on it, order line id to quantity;
+    // null: all of it. Nothing is recorded, so it can be printed again.
+    suspend fun printGift(receiptId: String, picks: Map<String, Int>?): Result<Unit> = runCatching {
+        val r = db.ops().receipt(receiptId) ?: error("That receipt is not on this tablet")
+        require(r.type == "sale") { "A refund has no gift receipt" }
+        val settings = PosSettings.parse(db.ops().settings())
+        val last = GiftReceipts.lastDay(r.device_time, settings.returnDays).takeIf { settings.retail } ?: error("Gift receipts need a number of days to return. Set it in the back office, under Settings.")
+        require(!ReturnRules.pastWindow(r.device_time, System.currentTimeMillis(), settings.returnDays)) { "The last exchange date of this receipt has passed" }
+        val lines = refundable(receiptId)
+        val goods = if (lines == null || picks == null) (lines?.filter { it.left > 0 }?.map { it.name to it.left } ?: db.receipts().lines(receiptId).map { it.name_snapshot to it.qty })
+        else lines.mapNotNull { l -> picks[l.id]?.coerceAtMost(l.left)?.takeIf { it > 0 }?.let { l.name to it } }
+        require(goods.isNotEmpty()) { "Pick what is on the gift receipt" }
+        docs.printGift(r.number, r.device_time, last, goods) { fits -> GiftReceipts.code(r.number, lines.orEmpty().map { GiftReceipts.Sold(it.id, it.qty) }, if (lines == null) null else picks, fits) }.getOrThrow()
+    }
+
     // The receipt as plain text, to send by e-mail or message.
     suspend fun receiptText(receiptId: String): String? {
         val r = db.ops().receipt(receiptId) ?: return null
@@ -508,9 +524,11 @@ class OrderOps @Inject constructor(
     // quiet: nothing is printed or sent here; whoever asked does both.
     // openDrawer: off while the money stays in it, to be settled with what the
     // customer takes instead (takeBack, EditNote).
+    // gift: brought back on a gift receipt. Its slip goes to someone other than
+    // who paid, so it leaves out who that was, their points and their account.
     suspend fun refund(
         receiptId: String, reason: String, paymentTypeId: String, approver: StaffMember? = null, picks: Map<String, Int>? = null, restock: Boolean = true,
-        toExchange: Long = 0, quiet: Boolean = false, note: NoteSpec? = null, openDrawer: Boolean = true,
+        toExchange: Long = 0, quiet: Boolean = false, note: NoteSpec? = null, openDrawer: Boolean = true, gift: Boolean = false,
     ): Result<ReceiptEntity> = runCatching {
         require(reason.isNotBlank()) { "Say why it is refunded" }
         val orig = db.ops().receipt(receiptId) ?: error("That receipt is not on this tablet")
@@ -626,7 +644,7 @@ class OrderOps @Inject constructor(
             pointsTaken = pointsTaken.takeIf { it > 0 }, pointsBack = pointsBack.takeIf { it > 0 },
             // an exchange's slip says none: its new sale's receipt, printed after it, has the balance after both
             pointsBalance = pointsOf?.takeIf { toExchange == 0L }?.let { it.points + pointsBack - pointsTaken },
-        )
+        ).let { if (gift) it.copy(customer = null, owed = null, pointsTaken = null, pointsBack = null, pointsBalance = null) else it }
         val refund = ReceiptEntity(
             id, tenant, store, deviceId, orig.ticket_id, number, type = "refund", refund_of = orig.id,
             subtotal = parts?.sub ?: orig.subtotal, discount_total = parts?.disc ?: orig.discount_total, tax_total = parts?.tax ?: orig.tax_total,

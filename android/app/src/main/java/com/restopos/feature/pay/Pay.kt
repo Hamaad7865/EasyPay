@@ -123,6 +123,8 @@ data class PayDone(
     val earned: Long = 0, val pointsBalance: Long? = null,
     // the order, when it was paid in parts: Print, Email and WhatsApp then give all of it
     val master: String? = null,
+    // a shop: its gift receipt can be exchanged until then; null where none is offered
+    val giftUntil: java.time.LocalDate? = null,
 )
 
 // A payment is taken, and the cashier is asked whether it gets a receipt: a
@@ -448,7 +450,7 @@ class PayViewModel @Inject constructor(
             edit = edit,
             loaded = true, gone = unpaid.isEmpty(), title = title, kind = kind,
             split = if (ex != null) "full" else split ?: cur.split, n = if (cur.loaded) cur.n else maxOf(2, t.covers ?: 2),
-            exchangeOf = ex?.number, credit = ex?.credit ?: 0, policy = settings.returns,
+            exchangeOf = ex?.number, credit = ex?.credit ?: 0, policy = if (ex?.gift == true) com.restopos.core.data.GiftReceipts.policy(settings.returns) else settings.returns,
             noteType = if (settings.retail) db.notes().paymentType() else null,
             account = if (settings.accounts) {
                 val c = t.customer_id?.let { db.customers().customer(it) }
@@ -665,7 +667,7 @@ class PayViewModel @Inject constructor(
                         sale.id, sale.total, difference?.change ?: 0,
                         listOfNotNull("returned goods", m?.name?.takeIf { s.amount > 0 }).joinToString(" and "),
                         s.kind, null, t?.phone ?: customer?.phone, customer?.email,
-                        exchange = true, back = s.back, backBy = m?.name?.takeIf { s.back > 0 }, note = s.noteOut,
+                        exchange = true, back = s.back, backBy = m?.name?.takeIf { s.back > 0 }, note = s.noteOut, giftUntil = giftUntil(sale.device_time),
                     ))
                 },
                 onFailure = { _ui.value = s.copy(busy = false); Toaster.say(it.message) },
@@ -729,7 +731,7 @@ class PayViewModel @Inject constructor(
                         back = back, backBy = edit?.by?.takeIf { back > 0 },
                         onAccount = onAcc, owes = if (onAcc > 0 && customer != null) db.accounts().balance(customer.id) else 0,
                         earned = receipt.points_earned, pointsBalance = customer?.takeIf { s.points != null || receipt.points_earned > 0 }?.points,
-                        master = master,
+                        master = master, giftUntil = if (master == null) giftUntil(receipt.device_time) else null,
                     ))
                 } else {
                     // an amount discount is given once, not on every guest's receipt
@@ -750,6 +752,13 @@ class PayViewModel @Inject constructor(
 
     fun printCopy(d: PayDone) = viewModelScope.launch {
         (if (d.master != null) orderOps.printMaster(d.master) else orderOps.printCopy(d.receiptId)).fold({ Toaster.say("Receipt sent to printer") }, { Toaster.say(it.message) })
+    }
+
+    private suspend fun giftUntil(soldAt: Long): java.time.LocalDate? =
+        PosSettings.parse(db.ops().settings()).takeIf { it.retail }?.let { com.restopos.core.data.GiftReceipts.lastDay(soldAt, it.returnDays) }
+    suspend fun giftLines(d: PayDone) = orderOps.refundable(d.receiptId)
+    fun printGift(d: PayDone, picks: Map<String, Int>?) = viewModelScope.launch {
+        orderOps.printGift(d.receiptId, picks).fold({ Toaster.say("Gift receipt sent to printer") }, { Toaster.say(it.message) })
     }
 
     suspend fun receiptText(d: PayDone): String? = if (d.master != null) orderOps.masterText(d.master) else orderOps.receiptText(d.receiptId)
@@ -1239,8 +1248,14 @@ private fun Done(d: PayDone, vm: PayViewModel, onFinish: () -> Unit) {
                 VBtn("Email", Modifier.weight(1f)) {
                     scope.launch { vm.receiptText(d)?.let { text -> share(context, text, "Your receipt", d.email, whatsapp = false)?.let { Toaster.say(it) } } }
                 }
-                VBtn("WhatsApp", Modifier.weight(1f)) {
+                VBtn("WhatsApp", Modifier.weight(if (d.giftUntil != null) 1.25f else 1f), pad = 6.dp) {
                     scope.launch { vm.receiptText(d)?.let { text -> share(context, text, "Your receipt", d.phone, whatsapp = true)?.let { Toaster.say(it) } } }
+                }
+                d.giftUntil?.let { last ->
+                    var goods by remember { mutableStateOf<List<com.restopos.core.data.RefundLine>?>(null) }
+                    var gifting by remember { mutableStateOf(false) }
+                    VBtn("Gift receipt", Modifier.weight(1.25f), pad = 6.dp) { scope.launch { goods = vm.giftLines(d); gifting = true } }
+                    if (gifting) com.restopos.feature.receipts.GiftPrintDialog(goods, last, onPrint = { gifting = false; vm.printGift(d, it) }) { gifting = false }
                 }
             }
             VBtn(

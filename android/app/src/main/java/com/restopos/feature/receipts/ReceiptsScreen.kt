@@ -47,6 +47,7 @@ import com.restopos.core.common.Scanner
 import com.restopos.core.data.Approvals
 import com.restopos.core.data.DocBuilder
 import com.restopos.core.data.Exchanges
+import com.restopos.core.data.GiftReceipts
 import com.restopos.core.data.NeedsApproval
 import com.restopos.core.data.OrderOps
 import com.restopos.core.data.RetailSales
@@ -103,6 +104,8 @@ data class ReceiptDetail(
     // a Premium MRA client's receipt: the QR code the MRA sent back (its PNG), shown
     // where the paper prints it; null for one the MRA has not answered for, or never had
     val mraQr: android.graphics.Bitmap? = null,
+    // opened by its gift receipt: what that slip says of it (GiftReceipts)
+    val gift: GiftReceipts.Code? = null,
 ) {
     val canRefund: Boolean get() = receipt.type == "sale" && (lines?.any { it.left > 0 } ?: (refunded == 0L))
 }
@@ -179,7 +182,8 @@ class ReceiptsViewModel @Inject constructor(
 
     fun can(permission: String) = staff.can(permission)
 
-    fun show(r: ReceiptEntity?) = viewModelScope.launch {
+    // gift: the gift receipt it was opened by, if it was
+    fun show(r: ReceiptEntity?, gift: GiftReceipts.Code? = null) = viewModelScope.launch {
         _open.value = r?.let {
             val row = db.ops().receipt(it.id) ?: it
             val doc = docs.decode(row.doc) ?: orders.docOf(row)
@@ -196,6 +200,7 @@ class ReceiptsViewModel @Inject constructor(
                 note = if (row.type == "refund") db.notes().ofRefund(row.id) else null,
                 onBill = if (row.type == "sale") db.accounts().bill(row.id)?.let { b -> (b.amount - b.paid - b.returned).coerceAtLeast(0) } ?: 0 else 0,
                 mraQr = if (fiscal is com.restopos.core.print.Fiscal.Qr) com.restopos.core.mra.MraQrPng.bitmap(mra) else null,
+                gift = gift?.takeIf { row.type == "sale" },
             )
         }
     }
@@ -206,9 +211,9 @@ class ReceiptsViewModel @Inject constructor(
     // A returned line swapped for another size or colour with one tap (0109):
     // the exchange starts as Exchange starts it, and the variant goes on the
     // sale, which Sell opens on.
-    fun swap(id: String, reason: String, picks: Map<String, Int>?, restock: Boolean, itemId: String, variantId: String) =
+    fun swap(id: String, reason: String, picks: Map<String, Int>?, restock: Boolean, itemId: String, variantId: String, gift: Boolean = false) =
         run("Exchange started. What the customer takes instead is on the sale.") { by ->
-            exchanges.start(id, reason, by, picks, restock).mapCatching { draft ->
+            exchanges.start(id, reason, by, picks, restock, gift).mapCatching { draft ->
                 val item = db.catalog().item(itemId) ?: error("That product is no longer on sale")
                 val variant = db.retail().variant(variantId) ?: error("That size or colour is no longer on sale")
                 sales.add(item, variant).getOrThrow()
@@ -223,17 +228,18 @@ class ReceiptsViewModel @Inject constructor(
     fun setScanMode(on: Boolean) = viewModelScope.launch { session.setScanMode(on); if (on) query.value = "" }
 
     // A receipt's barcode was scanned: the receipt opens. Any till of the shop
-    // may have issued it.
+    // may have issued it. A gift receipt's: what is on it, to be exchanged.
     fun scanned(code: String) = viewModelScope.launch {
         val store = session.storeId() ?: return@launch
-        val r = db.receipts().byNumber(store, code.trim())
+        val gift = GiftReceipts.parse(code)
+        val r = db.receipts().byNumber(store, gift?.number ?: code.trim())
         if (r == null) {
             _message.value = "No receipt has the number $code. One older than 30 days is in the back office."
             Scanner.say(false, "No receipt · $code")
         } else {
             query.value = ""
             Scanner.say(true, "Found · ${r.number}")
-            show(r)
+            show(r, gift)
         }
     }
 
@@ -247,9 +253,10 @@ class ReceiptsViewModel @Inject constructor(
         val need = out.exceptionOrNull() as? NeedsApproval
         if (need != null && by == null) approvals.ask(need.permission, need.what) { approver -> run(done, approver, block) }
         else _message.value = out.fold({ done }, { it.message ?: "That did not work" })
-        _open.value?.let { show(it.receipt) }
+        _open.value?.let { show(it.receipt, it.gift) }
     }
 
+    fun printGift(id: String, picks: Map<String, Int>?) = run("Gift receipt sent to the printer.") { orders.printGift(id, picks) }
     fun reprint(id: String) = run("Sent to the printer.") { by -> orders.reprint(id, by) }
     // picks: order line id to quantity (thousandths); null gives back everything that is left
     // restock: the goods go back on the shelf (off: they are faulty, and are written off as damaged)
@@ -262,9 +269,9 @@ class ReceiptsViewModel @Inject constructor(
     private val _exchanging = MutableStateFlow(false)
     val exchanging: StateFlow<Boolean> = _exchanging
     fun exchangeShown() { _exchanging.value = false }
-    fun exchange(id: String, reason: String, picks: Map<String, Int>?, restock: Boolean) =
+    fun exchange(id: String, reason: String, picks: Map<String, Int>?, restock: Boolean, gift: Boolean = false) =
         run("Exchange started. Ring up what the customer takes instead.") { by ->
-            exchanges.start(id, reason, by, picks, restock).onSuccess { _open.value = null; _exchanging.value = true }
+            exchanges.start(id, reason, by, picks, restock, gift).onSuccess { _open.value = null; _exchanging.value = true }
         }
     fun correct(id: String, from: String, to: String) = run("Payment type corrected.") { by -> orders.correctPayment(id, from, to, by) }
 }
@@ -370,7 +377,9 @@ private fun Detail(d: ReceiptDetail, types: List<PaymentTypeEntity>, busy: Boole
     val policy by vm.policy.collectAsState()
     val days by vm.days.collectAsState()
     val refunds = policy == "refund"
+    d.gift?.let { GiftDetail(d, it, busy, vm, days); return }
     val now = remember { System.currentTimeMillis() }
+    var gifting by remember { mutableStateOf(false) }
     var refunding by remember { mutableStateOf(false) }
     var correcting by remember { mutableStateOf<String?>(null) } // the payment type being changed
     AlertDialog(
@@ -469,11 +478,16 @@ private fun Detail(d: ReceiptDetail, types: List<PaymentTypeEntity>, busy: Boole
                 if (!look && d.canRefund && (refunds || d.onBill > 0 || (retail && exchange))) {
                     OutlinedButton(onClick = { refunding = true }, enabled = !busy) { Text(if (refunds) "Refund" else if (d.onBill > 0) "Return" else "Exchange", color = Pos.Pink) }
                 }
+                if (retail && !look && d.canRefund && !ReturnRules.pastWindow(r.device_time, now, days)) {
+                    OutlinedButton(onClick = { gifting = true }, enabled = !busy) { Text("Gift receipt") }
+                }
                 Button(onClick = { vm.reprint(r.id) }, enabled = !busy) { Text("Print again") }
             }
         },
         dismissButton = { OutlinedButton(onClick = { vm.show(null) }) { Text("Close") } },
     )
+
+    if (gifting) GiftPrintDialog(d.lines, GiftReceipts.lastDay(r.device_time, days), onPrint = { gifting = false; vm.printGift(r.id, it) }) { gifting = false }
 
     if (refunding) {
         var reason by remember { mutableStateOf("") }
@@ -501,45 +515,16 @@ private fun Detail(d: ReceiptDetail, types: List<PaymentTypeEntity>, busy: Boole
                         Text("What comes back. Take off what the ${if (retail) "customer" else "guest"} keeps.", Modifier.padding(bottom = 6.dp), color = Pos.Text2, fontSize = 13.sp)
                         lines.forEach { l ->
                             val q = picks[l.id] ?: 0
-                            Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text(l.name, Modifier.weight(1f), color = if (q > 0) Pos.Text else Pos.Text3, fontSize = 14.sp, maxLines = 1)
-                                if (l.whole) {
-                                    OutlinedButton(onClick = { picks = picks + (l.id to (q - 1000).coerceAtLeast(0)) }, enabled = q > 0) { Text("−") }
-                                    Text("${q / 1000} of ${l.left / 1000}", color = Pos.Text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                                    OutlinedButton(onClick = { picks = picks + (l.id to (q + 1000).coerceAtMost(l.left)) }, enabled = q < l.left) { Text("+") }
-                                } else {
-                                    // sold by weight: all of it or none of it
-                                    OutlinedButton(onClick = { picks = picks + (l.id to (if (q > 0) 0 else l.left)) }) { Text(if (q > 0) "Comes back" else "Kept") }
-                                }
-                            }
+                            PickLine(l, q, l.left, "Comes back", "Kept") { picks = picks + (l.id to it) }
                             // the swap keys (0109): another size or colour of the same product, one tap onto the sale
                             val swaps = d.swaps[l.id].orEmpty()
                             if (retail && exchange && money > 0 && q > 0 && swaps.isNotEmpty()) {
-                                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(start = 12.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Text("Take instead:", color = Pos.Text3, fontSize = 12.sp)
-                                    swaps.forEach { v ->
-                                        OutlinedButton(
-                                            enabled = !busy,
-                                            onClick = { refunding = false; vm.swap(r.id, reason, picks.filterValues { it > 0 }, restock, l.itemId!!, v.id) },
-                                        ) { Text(v.label, fontSize = 13.sp) }
-                                    }
-                                }
+                                SwapRow(swaps, busy) { v -> refunding = false; vm.swap(r.id, reason, picks.filterValues { it > 0 }, restock, l.itemId!!, v.id) }
                             }
                         }
                     }
-                    if (retail) {
-                        // above the money and the reason: the keyboard that opens for the reason would hide it
-                        Row(Modifier.fillMaxWidth().padding(top = 10.dp).clickable { restock = !restock }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Column(Modifier.weight(1f)) {
-                                Text("Put back into stock", color = Pos.Text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                                Text(
-                                    if (restock) "What comes back goes on the shelf again." else "Faulty: it is not put back. It is written off as damaged, so the loss shows on the stock reports.",
-                                    color = if (restock) Pos.Text2 else Pos.Warn, fontSize = 13.sp,
-                                )
-                            }
-                            com.restopos.core.ui.Toggle(restock)
-                        }
-                    }
+                    // above the money and the reason: the keyboard that opens for the reason would hide it
+                    if (retail) RestockRow(restock) { restock = it }
                     if (offBill > 0) {
                         Text(
                             "${Money.format(offBill)} comes off what the customer still owes on account for this sale." +

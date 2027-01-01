@@ -250,8 +250,10 @@ class RetailViewModel @Inject constructor(
     // A receipt's own barcode is looked for first (its number is nothing like
     // a product's code): the receipt opens, for a refund, an exchange or
     // another copy. onReceipt takes its id to the Receipts screen.
-    fun scanned(code: String, onReceipt: (String) -> Unit = {}, onNote: (String) -> Unit = {}, onDeposit: (String) -> Unit = {}) = viewModelScope.launch {
+    fun scanned(code: String, onReceipt: (String) -> Unit = {}, onNote: (String) -> Unit = {}, onDeposit: (String) -> Unit = {}, onGift: (String) -> Unit = {}) = viewModelScope.launch {
         query.value = ""
+        // a gift receipt: Receipts opens on what is on it, to be exchanged
+        com.restopos.core.data.GiftReceipts.parse(code)?.let { g -> receiptOf(g.number) }?.let { onGift(code); return@launch }
         // a deposit's slip (0113): the Deposits screen opens on it
         db.deposits().byNumber(code.trim().uppercase())?.let { d ->
             Scanner.say(true, "Deposit · ${d.number}")
