@@ -37,6 +37,7 @@ type Row = {
   printed_by: string | null;
   receipt_no: string;
   refund_no: string | null;
+  exchanged: boolean;
   used_at: string | null;
   void_reason: string | null;
   voided_at: string | null;
@@ -103,7 +104,8 @@ export default async function GiftReceiptsPage({ searchParams }: { searchParams:
       await c.query(
         `with t as (select (now() at time zone $2)::date as today, date_trunc('month', now() at time zone $2) as since)
          select count(*) filter (where g.printed_at at time zone $2 >= t.since)::int as printed,
-                count(*) filter (where g.used_at at time zone $2 >= t.since)::int as exchanged,
+                count(*) filter (where g.used_at at time zone $2 >= t.since and exists (select 1 from receipt_payments p join payment_types pt on pt.tenant_id = p.tenant_id and pt.id = p.payment_type_id
+                         where p.tenant_id = g.tenant_id and p.receipt_id = g.refund_id and pt.kind = 'exchange'))::int as exchanged,
                 count(*) filter (where g.status = 'open' and g.refund_id is null and g.valid_to < t.today and g.valid_to >= t.since::date)::int as expired,
                 count(*) filter (where g.status = 'open' and g.valid_to >= t.today)::int as open
            from gift_receipts g, t where g.tenant_id = $1 and g.deleted_at is null`,
@@ -113,7 +115,9 @@ export default async function GiftReceiptsPage({ searchParams }: { searchParams:
     const rows = (
       await c.query(
         `select g.id, g.code, g.printed_at, g.valid_to::text as valid_to, g.status, g.lines, g.used_at, g.void_reason, g.voided_at,
-                st.name as branch, e.name as printed_by, v.name as voided_by, r.number as receipt_no, rf.number as refund_no
+                st.name as branch, e.name as printed_by, v.name as voided_by, r.number as receipt_no, rf.number as refund_no,
+                exists (select 1 from receipt_payments p join payment_types pt on pt.tenant_id = p.tenant_id and pt.id = p.payment_type_id
+                         where p.tenant_id = g.tenant_id and p.receipt_id = g.refund_id and pt.kind = 'exchange') as exchanged
            from gift_receipts g
            join receipts r on r.tenant_id = g.tenant_id and r.id = g.receipt_id
            join stores st on st.tenant_id = g.tenant_id and st.id = g.store_id
@@ -137,7 +141,8 @@ export default async function GiftReceiptsPage({ searchParams }: { searchParams:
   const back = (r: Row) => r.lines.reduce((a, x) => a + x.back, 0);
   const state = (r: Row) => {
     if (r.status === "void") return ["Cancelled", [r.void_reason, [r.voided_by, r.voided_at && at(r.voided_at)].filter(Boolean).join(", ")].filter(Boolean).join(" · ")];
-    if (r.status === "used") return ["Exchanged", [r.refund_no, r.used_at && at(r.used_at)].filter(Boolean).join(" · ")];
+    // all of it back: exchanged, or refunded to the buyer on the sale's own receipt
+    if (r.status === "used") return [r.exchanged ? "Exchanged" : "Refunded", [r.refund_no, r.used_at && at(r.used_at)].filter(Boolean).join(" · ")];
     const part = back(r) > 0 ? "Part of it has come back" : "";
     return r.valid_to < today ? ["Expired", part] : ["Can be exchanged", part];
   };

@@ -10,6 +10,7 @@
 -- gift.print (till to server): a slip was printed. Sent like a sale: by a till
 --   that was offline it arrives later.
 -- refund.create: "gift": {"id": ...} names the slip the goods came back on.
+-- Goods brought back with no slip shown are taken off the sale's slips as well.
 --   Inside the date printed on it whoever is at the till may take them back,
 --   also past the days to return of an ordinary receipt. What came back is
 --   written on the slip. A slip that should not have been taken (cancelled, or
@@ -80,6 +81,37 @@ alter table receipt_reviews add constraint receipt_reviews_reason_check
                     'exchange-unmatched', 'discount-unapproved', 'refund-unapproved', 'credit-note-refused', 'credit-overspent',
                     'deposit-overused', 'account', 'points', 'gift-receipt-refused'));
 
+-- What is still out of a sale is all that its slips can bring back. Goods that
+-- came back another way (on the sale's own receipt, on another slip, refunded)
+-- are no longer on a slip: its line is held to what the customer still has. A
+-- line sold three times with one of them on a slip is left alone until fewer
+-- than that one are out. Run when goods come back, and when a slip reaches the
+-- server after they did. The slip's refund is the last one that took from it.
+create or replace function gift_receipts_settle(p_tenant uuid, p_sale uuid) returns void
+language plpgsql set search_path = public as $fn$
+declare g record; v_lines jsonb; v_refund uuid;
+begin
+  for g in select id, lines from gift_receipts
+            where tenant_id = p_tenant and receipt_id = p_sale and status = 'open' and deleted_at is null
+            order by id for update loop
+    select jsonb_agg(x.l || jsonb_build_object('back',
+             greatest((x.l->>'back')::int, (x.l->>'qty')::int - greatest(0, coalesce(sold.qty, 0) - coalesce(back.qty, 0)))) order by x.n)
+      into v_lines
+      from jsonb_array_elements(g.lines) with ordinality as x(l, n)
+      left join lateral (select sum(rl.qty)::int as qty from receipt_lines rl
+         where rl.tenant_id = p_tenant and rl.receipt_id = p_sale and rl.deleted_at is null and rl.ticket_line_id::text = x.l->>'line') sold on true
+      left join lateral (select sum(rl.qty)::int as qty from receipt_lines rl join receipts r on r.tenant_id = p_tenant and r.id = rl.receipt_id
+         where rl.tenant_id = p_tenant and r.refund_of = p_sale and r.deleted_at is null and rl.deleted_at is null
+           and rl.ticket_line_id::text = x.l->>'line') back on true;
+    if v_lines = g.lines then continue; end if;
+    select id into v_refund from receipts
+      where tenant_id = p_tenant and refund_of = p_sale and deleted_at is null order by created_at desc, device_time desc limit 1;
+    update gift_receipts set lines = v_lines, refund_id = v_refund, used_at = now(),
+        status = case when exists (select 1 from jsonb_array_elements(v_lines) l where (l->>'back')::int < (l->>'qty')::int) then 'open' else 'used' end
+      where id = g.id and tenant_id = p_tenant;
+  end loop;
+end $fn$;
+
 -- A slip was printed. {id, code, receipt_id, store_id, device_id, valid_to, printed_at,
 -- lines: [{ticket_line_id, qty}]}; with no lines, everything the sale still has out.
 -- No right is asked: it gives nothing away that the sale did not.
@@ -127,6 +159,7 @@ begin
   end if;
   insert into gift_receipts (id, tenant_id, store_id, device_id, code, receipt_id, valid_to, lines, printed_by, printed_at)
     values (v_id, p_tenant, v_store, v_device, v_code, v_receipt, v_valid, v_lines, p_emp, v_at);
+  perform gift_receipts_settle(p_tenant, v_receipt);
   return jsonb_build_object('gift_receipt_id', v_id, 'code', v_code);
 end $fn$;
 
@@ -530,6 +563,8 @@ begin
       select p_tenant, v_nline, tax_id, name_snapshot, rate_bp, type
       from receipt_line_taxes where receipt_line_id = rw.oline and tenant_id = p_tenant;
   end loop;
+  -- what came back is on no other slip of this sale either, also when none was shown (0167)
+  perform gift_receipts_settle(p_tenant, v_orig);
   -- stock: what comes back goes back on the shelf of the shop taking it back,
   -- at the cost its sale left at; goods collected from a deposit left with
   -- the deposit, and come back at its movement's cost (0135)

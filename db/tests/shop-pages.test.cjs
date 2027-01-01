@@ -304,7 +304,7 @@ const id = () => crypto.randomUUID();
       const lost = await print(g1, 'GRHATHAT23', day(14), 1);
       const g2 = await shop.sale([{ item_id: scarf }], 11500);
       const back = await print(g2, 'GRBACK2345', day(14));
-      await print(g2, 'GRGXNE2345', day(-1));
+      await print(await shop.sale([{ item_id: scarf }], 11500), 'GRGXNE2345', day(-1));
       await shop.push([op('refund.create', { id: id(), refund_of: g2.rc, store_id: shop.store, device_id: shop.dev, number: 'SP1-R-GIFT', device_seq: 950, device_time: shop.at(3), reason: 'Exchange on a gift receipt',
         lines: [{ ticket_line_id: g2.ids[0], qty: 1000 }], payments: [{ payment_type_id: exch, amount: 11500 }], gift: { id: back } })]);
       await shop.sale([{ item_id: hat }], 11500, { payments: [{ payment_type_id: exch, amount: 11500, reference: 'SP1-R-GIFT' }] });
@@ -325,6 +325,15 @@ const id = () => crypto.randomUUID();
       check('G4 a cancelled one says so, why and by whom', !p.error && !!row && row.includes('Cancelled slip lost · Owner'), p.error || row);
       p = await see(shop, href, { q: 'grback' });
       check('G5 one is found by its number whatever became of it', !p.error && rowsOf(p.html).length === 2 && p.says.includes('GRBACK2345'), p.error);
+      // the buyer brings the goods back on the sale's own receipt, for cash
+      const cash = (await one(`select id from payment_types where tenant_id = $1 and name = 'Cash'`, [shop.tid])).id;
+      const g3 = await shop.sale([{ item_id: scarf }], 11500);
+      await print(g3, 'GRCASH2345', day(14));
+      await shop.push([op('refund.create', { id: id(), refund_of: g3.rc, store_id: shop.store, device_id: shop.dev, number: 'SP1-R-CASH', device_seq: 952, device_time: shop.at(2), reason: 'Changed mind',
+        lines: [{ ticket_line_id: g3.ids[0], qty: 1000 }], payments: [{ payment_type_id: cash, amount: 11500 }] })]);
+      p = await see(shop, href, { show: 'used' });
+      row = rowsOf(p.html).find((r) => r.includes('GRCASH2345'));
+      check('G5 goods refunded on the sale\'s own receipt: their slip says so, and is no exchange of the month', !p.error && !!row && row.includes('Refunded SP1-R-CASH') && stats(p.html)[1] === 'Exchanged this month: 1', p.error || (row + ' ' + stats(p.html).join(' | ')));
       p = await see(shop, href, { tab: 'settings' });
       check('G6 its settings: on, 14 days, discounted goods allowed, the conditions', !p.error && /name="giftReceipts" checked=""/.test(p.html) && /name="giftDays"[^>]*value="14"/.test(p.html) && /name="giftDiscounted" checked="" value="yes"/.test(p.html) && p.says.includes('No cash refund. Items must be unused'), p.error || (p.html.match(/<input[^>]*name="gift[^>]*>/g) || []).join());
       const s = await shop.sale([{ item_id: scarf }], 11500);

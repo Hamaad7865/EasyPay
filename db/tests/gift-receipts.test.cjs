@@ -134,6 +134,34 @@ const lineId = () => `00000000-0000-4000-8000-${String(++made).padStart(12, '0')
       check('T2 the slip is used up, by that exchange', row.status === 'used' && row.refund_id === rf && row.used_at !== null && row.lines[0].back === 1000, JSON.stringify(row));
     }
 
+    // ---- T2b brought back with no slip shown: on the sale's own receipt, or on another slip ----
+    {
+      const plain = (s, qty, type, amount) => refundOp(s.rc, [{ ticket_line_id: s.l, qty }], [{ payment_type_id: type, amount }]);
+      const s = await saleOf(59000);
+      const [g, o1] = print(s.rc);
+      const [twin, o1b] = print(s.rc);
+      await push([o1, o1b]);
+      const [rf, o2] = plain(s, 1000, exch, 59000);
+      const out = await push([o2]);
+      const row = await slip(g);
+      check('T2b exchanged on the sale\'s own receipt: the slip is used up too, by that exchange', tag(out[0]) === 'applied' && row.status === 'used' && row.refund_id === rf && row.used_at !== null && row.lines[0].back === 1000, tag(out[0]) + ' ' + JSON.stringify(row));
+      check('T2b and so is a second slip for the same goods', (await slip(twin)).status === 'used');
+      const s2 = await saleOf(59000);
+      await push([plain(s2, 1000, cash, 59000)[1]]);
+      const [g2, o3] = print(s2.rc);
+      check('T2b a slip that reaches the server after the goods came back is not open', tag((await push([o3]))[0]) === 'applied' && (await slip(g2)).status === 'used');
+      // three sold, one on a slip
+      const tk = await ticket();
+      const [l, a] = add(tk, { item_id: dress, name_snapshot: 'Dress', unit_price: 59000, qty: 3000 });
+      const [rc, b] = receiptOp(tk, [{ payment_type_id: cash, amount: 177000 }]);
+      const [g3, o4] = print(rc, { lines: [{ ticket_line_id: l, qty: 1000 }] });
+      const three = { rc, l };
+      const sent = await push([a, b, o4, plain(three, 2000, exch, 118000)[1]]);
+      check('T2b two of three back, the one on the slip still out: the slip stands', tags(sent) === 'applied applied applied applied' && (await slip(g3)).status === 'open' && (await slip(g3)).lines[0].back === 0, tags(sent));
+      await push([plain(three, 1000, exch, 59000)[1]]);
+      check('T2b the last one back: used up', (await slip(g3)).status === 'used');
+    }
+
     // ---- T3 past its own date ----
     {
       const s = await saleOf(59000, undefined, 20);
