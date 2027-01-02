@@ -26,6 +26,7 @@ data class ExchangeDraft(
     val credit: Long, // what the goods coming back are worth
     val lines: Int, // how many lines come back
     val policy: String = "refund", // the shop's returns setting when it was started (ReturnRules.payState)
+    val gift: String? = null, // the gift receipt it was brought back on, by id: no money goes back (GiftReceipts.policy)
 )
 
 // An exchange: goods of a receipt come back and the customer takes something
@@ -77,14 +78,15 @@ class Exchanges @Inject constructor(
     // The goods named come back, to be exchanged on the sale that is open (one
     // is opened if none is). Nothing is written yet. The right to refund is
     // asked for here, where the cashier is still in front of the receipt.
-    suspend fun start(receiptId: String, reason: String, approver: StaffMember?, picks: Map<String, Int>?, restock: Boolean): Result<ExchangeDraft> = runCatching {
+    // gift: the gift receipt it was brought back on, by someone other than who paid.
+    suspend fun start(receiptId: String, reason: String, approver: StaffMember?, picks: Map<String, Int>?, restock: Boolean, gift: String? = null): Result<ExchangeDraft> = runCatching {
         db.ops().exchangeType() ?: error("This till has not been sent the shop's Exchange payment type yet. Let it sync, or refund and then sell.")
         val orig = db.ops().receipt(receiptId) ?: error("That receipt is not on this tablet")
         // the return window (0109), as the refund itself asks it: inside it whoever is at the till, past it the right to refund
         val settings = PosSettings.parse(db.ops().settings())
-        if (!settings.retail || ReturnRules.pastWindow(orig.device_time, System.currentTimeMillis(), settings.returnDays)) {
-            staff.allow("sale.refund", if (settings.retail && settings.returnDays > 0) "return past the ${settings.returnDays}-day window" else "refund", approver)
-        }
+        val slip = gift?.let { db.gifts().slip(it) ?: error("That gift receipt is not on this till") }
+        require(slip == null || slip.status == "open") { if (slip?.status == "void") "That gift receipt was cancelled" else "Everything on that gift receipt has already come back" }
+        orders.allowReturn(settings, orig.device_time, slip, approver)
         require(orig.type == "sale") { "A refund cannot be exchanged" }
         val whole = worth(receiptId, picks)
         require(whole > 0) { "Pick what comes back" }
@@ -100,7 +102,8 @@ class Exchanges @Inject constructor(
         // earned, so the new sale is the same customer's and earns its own: a
         // like-for-like swap leaves their points where they were. The receipt
         // names them, the order only when it is this till's (LoyaltyRules).
-        if (settings.loyalty && ticket.customer_id == null) {
+        // On a gift receipt the new sale is not the buyer's.
+        if (settings.loyalty && ticket.customer_id == null && gift == null) {
             LoyaltyRules.exchangeCustomer(orig.customer_id, db.tickets().ticket(orig.ticket_id)?.customer_id)
                 ?.takeIf { db.customers().customer(it) != null }
                 ?.let { tickets.setCustomer(it) }
@@ -108,7 +111,7 @@ class Exchanges @Inject constructor(
         val draft = ExchangeDraft(
             ticket.id, receiptId, orig.number, picks, restock, reason.trim().ifBlank { "Exchange" }, approver, credit,
             picks?.count { it.value > 0 } ?: db.receipts().lines(receiptId).size,
-            PosSettings.parse(db.ops().settings()).returns,
+            settings.returns.let { if (gift != null) GiftReceipts.policy(it) else it }, gift,
         )
         _drafts.value = _drafts.value + (ticket.id to draft)
         draft
@@ -137,16 +140,16 @@ class Exchanges @Inject constructor(
         val settled = minOf(credit, saleTotal)
         require((difference?.amount ?: 0L) == saleTotal - settled) { "Payment must equal the amount due" }
         val settings = PosSettings.parse(db.ops().settings())
-        val state = ReturnRules.payState(settings.returns, saleTotal, credit)
+        val state = ReturnRules.payState(if (d.gift != null) GiftReceipts.policy(settings.returns) else settings.returns, saleTotal, credit)
         val note = when (state) {
-            is ReturnRules.PayState.Short -> error("Pick something worth at least ${Money.format(credit)}. This shop does not refund.")
+            is ReturnRules.PayState.Short -> error("Pick something worth at least ${Money.format(credit)}. " + if (d.gift != null) "A gift receipt gives no cash back." else "This shop does not refund.")
             is ReturnRules.PayState.Back -> { require(backTypeId != null) { "Pick how the difference is given back" }; null }
             is ReturnRules.PayState.Note -> NoteSpec(Uuid7.next(), state.amount, ReturnRules.validTo(System.currentTimeMillis(), settings.noteMonths)?.toString(), ticket.customer_id)
             else -> null
         }
         // One transaction for the two: a sale that cannot be written takes its refund back with it.
         val out = db.withTransaction {
-            val refund = orders.refund(d.receiptId, d.reason, (if (note == null) backTypeId else null) ?: type.id, d.approver, d.picks, d.restock, toExchange = settled, quiet = true, note = note).getOrThrow()
+            val refund = orders.refund(d.receiptId, d.reason, (if (note == null) backTypeId else null) ?: type.id, d.approver, d.picks, d.restock, toExchange = settled, quiet = true, note = note, gift = d.gift).getOrThrow()
             check(refund.total == whole) { "That receipt has changed since the exchange was started. Cancel it and start again from the receipt." }
             val sale = tickets.pay(
                 listOfNotNull(PayInput(type.id, settled, reference = refund.number, label = "Returned goods"), difference),

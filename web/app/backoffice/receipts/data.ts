@@ -1,3 +1,4 @@
+import { FLAGGED } from "@/lib/gift-receipts";
 import type { PoolClient } from "pg";
 import type { PosSettings } from "@/lib/settings";
 import type { Branch } from "@/lib/branch";
@@ -17,7 +18,7 @@ export const PLAIN = ["cash", "card", "wallet", "qr", "other"];
 
 // still open: flagged with no reason recorded yet, or with a reason not signed
 // off (as the menu's badge and the dashboard count them, counts/route.ts)
-const OPEN = `r.needs_review
+const OPEN = `${FLAGGED}
   and (not exists (select 1 from receipt_reviews v where v.tenant_id = r.tenant_id and v.receipt_id = r.id and v.deleted_at is null)
     or exists (select 1 from receipt_reviews v where v.tenant_id = r.tenant_id and v.receipt_id = r.id and v.deleted_at is null and v.resolved_at is null))`;
 

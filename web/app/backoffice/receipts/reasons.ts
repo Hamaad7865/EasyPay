@@ -68,6 +68,12 @@ export function describe(v: Review): string {
         .map((n) => `${rs(n.amount)} of it was paid with credit note ${n.number || "(not named)"}, which ${n.why === "not-found" ? "was never issued" : n.why === "void" ? "was cancelled" : n.why === "expired" ? `expired on ${n.valid_to ?? ""}` : "was already used up"}: that part of the sale is not covered`)
         .join("; ");
     }
+    case "gift-receipt-refused": {
+      // goods taken back on a gift receipt that should not have been taken (migration 0167): the exchange was made, so it is kept
+      const slip = typeof d.code === "string" && d.code ? `gift receipt ${d.code}` : "a gift receipt";
+      const why = d.why === "void" ? "which was cancelled" : d.why === "used" ? "which no longer had these goods on it" : d.why === "other-sale" ? "which is for another sale" : "which was never printed";
+      return `Exchanged on ${slip}, ${why}`;
+    }
     case "credit-overspent": {
       // two tills apart both spent one note; the second to arrive took more than was left (migration 0109)
       const notes = (Array.isArray(d.notes) ? d.notes : []) as { amount?: number; number?: string; balance?: number; excess?: number }[];

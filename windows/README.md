@@ -58,6 +58,10 @@ JDK 17. The endpoints come from `android/local.properties`, as for the Android t
     ./gradlew test                      # the Android till's own tests, and the walks through the screens
     ./gradlew packageMsi -Prelease      # the installer, in build/compose/binaries/main/msi
 
+With no printer or scanner on the PC: `node test-printer/test-printer.cjs` is a pretend one. Add a network printer at
+`127.0.0.1` in the shop's Printers, and what the till prints shows at http://localhost:9180. "Scan at the till" there
+types a slip's barcode into the till run from this copy. It listens to this PC alone.
+
 The walks draw the till into memory, tap it and photograph it into `build/shots`; nothing shows on the screen.
 
 It is drawn smaller than on a tablet, and to fit the window (`fit` in `TillScreen.kt`; Settings, Display or Ctrl and + or - change it): small laptops, square, upright, ultrawide and 4K

@@ -56,12 +56,12 @@ function check(name, cond, extra) {
     }).outputText;
     const m = { exports: {} };
     compiled.set(file, m.exports);
-    new Function('require', 'module', 'exports', js)(load, m, m.exports);
+    new Function('require', 'module', 'exports', js)((id) => load(id, path.dirname(file)), m, m.exports);
     compiled.set(file, m.exports);
     return m.exports;
   }
-  function load(id) {
-    const beside = path.join(ROOT, id + '.ts');
+  function load(id, from) {
+    const beside = path.join(from, id + '.ts');
     return id.startsWith('./') && fs.existsSync(beside) ? compile(beside) : real(id);
   }
   const mod = { exports: compile(path.join(ROOT, 'hello.ts')) };

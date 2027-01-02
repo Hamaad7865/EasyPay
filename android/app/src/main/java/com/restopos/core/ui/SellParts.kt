@@ -76,16 +76,18 @@ fun RailKey(label: String, count: Int?, on: Boolean, dot: Color? = null, indent:
     }
 }
 
-// What the sale comes to, large, with how many things are on it.
+// What the sale comes to, large, with how many things are on it. The amount is
+// measured first and is never cut: on a narrow panel the words give way to it.
 @Composable
 fun TotalRow(label: String, count: Int, amount: String, low: Boolean) {
     Row(verticalAlignment = Alignment.Bottom) {
-        T(label, 17.sp, 800)
-        if (count > 0) {
-            Spacer(Modifier.width(6.dp))
-            T(if (count == 1) "1 item" else "$count items", 13.sp, 600, V.Text3, Modifier.padding(bottom = 1.dp))
+        Row(Modifier.weight(1f).padding(end = 8.dp), verticalAlignment = Alignment.Bottom) {
+            T(label, 17.sp, 800)
+            if (count > 0) {
+                Spacer(Modifier.width(6.dp))
+                T(if (count == 1) "1 item" else "$count items", 13.sp, 600, V.Text3, Modifier.padding(bottom = 1.dp))
+            }
         }
-        Spacer(Modifier.weight(1f))
         T(amount, if (low) 24.sp else 28.sp, 800, spacing = (-0.6).sp)
     }
 }

@@ -1,3 +1,4 @@
+import { FLAGGED } from "@/lib/gift-receipts";
 import { tenantContext } from "@/lib/tenant";
 import { readTenant } from "@/lib/db";
 import type { NavCount } from "../nav";
@@ -43,7 +44,7 @@ const SQL = `
              and invoice_due(issued_on, terms, due_on) < invoice_today(tenant_id, store_id)) as inv_late,
          -- flagged = still open: no recorded reason yet, or a reason not resolved (as the dashboard counts them)
          (select count(*)::int from receipts r
-           where r.deleted_at is null and r.tenant_id = $1 and r.needs_review
+           where r.deleted_at is null and r.tenant_id = $1 and ${FLAGGED}
              and (not exists (select 1 from receipt_reviews v
                                where v.tenant_id = r.tenant_id and v.receipt_id = r.id and v.deleted_at is null)
                or exists (select 1 from receipt_reviews v

@@ -12,7 +12,7 @@ const TABLES = [
   "timeclock_punches", "cash_movements", "drawer_counts", "day_closes", "approvals", "bookings", "stock_movements", "stock_levels",
   "purchase_orders", "purchase_order_lines", "deliveries", "delivery_lines", "stock_counts", "stock_count_lines",
   // who the customers are, and what is owed either way: credit notes (0109), deposits (0113), bills on account (0114)
-  "customers", "credit_notes", "deposits", "deposit_lines", "deposit_payments", "account_bills", "account_payments", "account_payment_lines",
+  "customers", "credit_notes", "gift_receipts", "deposits", "deposit_lines", "deposit_payments", "account_bills", "account_payments", "account_payment_lines",
 ];
 
 export async function GET() {

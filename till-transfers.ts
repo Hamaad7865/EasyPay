@@ -1,11 +1,14 @@
 import { askForStock, cancelTransfer, closeRequest, type Db, may, receiveTransfer, Refusal, sendTransfer, type Who } from "./web/lib/stock-between";
+import { givesMoney, printGift, settleGifts, showGift, tookGift, withWindowOpen } from "./web/lib/gift-receipts";
 
+// What a till sends whose rules are in TypeScript: stock between branches, and a shop's gift receipts (at the end).
+//
 // Stock between branches, from a till: what it sends (transfer.send, transfer.receive, transfer.cancel, transfer.ask
 // and transfer.ask_close, in POST /sync/push) and what it reads (GET /stock/branches, GET /transfers). The rules are the
 // back office's own, in web/lib/stock-between.ts; here is how a till's change reaches them.
 //
 // Every other change a till sends goes to sync_push, in the database, and a batch with no transfer in it goes there
-// whole. These five are answered the way sync_push answers: each once however often it is sent, each in a savepoint of
+// whole. These are answered the way sync_push answers: each once however often it is sent, each in a savepoint of
 // its own so that one refused leaves the others, with the same codes in the same envelope.
 
 type Json = Record<string, unknown>;
@@ -30,6 +33,17 @@ function qtyIn(v: unknown): number | null {
   const n = typeof v === "string" && /^[+-]?\d+$/.test(v.trim()) ? Number(v) : v;
   return typeof n === "number" && Number.isInteger(n) && Math.abs(n) <= 2_147_483_647 ? n : refuse("bad-payload");
 }
+// A day (yyyy-mm-dd) and a moment, null when they are not there.
+const dayIn = (v: unknown): string | null => {
+  if (v === null || v === undefined) return null;
+  const d = typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) ? new Date(v + "T00:00:00Z") : null;
+  return d && !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === v ? (v as string) : refuse("bad-payload");
+};
+const timeIn = (v: unknown): string | null => {
+  if (v === null || v === undefined) return null;
+  const t = typeof v === "string" ? Date.parse(v) : NaN;
+  return Number.isNaN(t) ? refuse("bad-payload") : new Date(t).toISOString();
+};
 const said = (v: unknown): string | null => (v === null || v === undefined ? null : Array.from(String(v)).slice(0, 200).join(""));
 const rowsIn = (v: unknown): Json[] => (Array.isArray(v) ? v.map(object) : refuse("bad-payload"));
 const stockIn = (v: unknown) => rowsIn(v).map((x) => ({ item: idIn(x.item_id) as string, variant: orNone(x.variant_id), qty: qtyIn(x.qty) as number }));
@@ -82,13 +96,23 @@ const DOES: Record<string, (c: Db, who: Who, p: Json) => Promise<Json>> = {
     await closeRequest(c, who, id, how, said(p.why));
     return { id, already: false };
   },
+  // a gift receipt was printed (0167)
+  "gift.print": async (c, who, p) =>
+    printGift(c, who, {
+      id: needed(p.id), code: String(p.code ?? ""), receipt: needed(p.receipt_id), store: needed(p.store_id), device: needed(p.device_id),
+      validTo: dayIn(p.valid_to) ?? refuse("bad-payload"), printedAt: timeIn(p.printed_at),
+      lines: p.lines === undefined || p.lines === null ? null : rowsIn(p.lines).map((x) => ({ line: needed(x.ticket_line_id), qty: qtyIn(x.qty) ?? 0 })),
+    }),
 };
-const isTransfer = (op: unknown): op is Json => Object.hasOwn(DOES, String(object(op).type));
+const isOurs = (op: unknown): op is Json => Object.hasOwn(DOES, String(object(op).type));
+// of these, what was rung up while the business was being set up, as sync_push has its own list (fixtures/go-live/rung-up.json)
+export const RUNG_UP = new Set(["gift.print"]);
 
 // The refusals a till has words for. Anything else it is told as "error".
 const KNOWN = new Set([
   "bad-payload", "bad-employee", "forbidden", "unknown-store", "same-branch", "other-branch", "no-lines", "bad-quantity", "not-enough-stock",
   "unknown-item", "unknown-line", "not-counted", "pick-variant", "unknown-transfer", "not-on-its-way", "unknown-request", "request-closed", "request-other-branch",
+  "bad-device", "bad-receipt", "bad-line", "refund-policy",
 ]);
 
 // Who did it and who approved it, as sync_push takes a till's word for both: only from a login that may set up tills,
@@ -112,12 +136,30 @@ const keep = (c: Db, tenant: string, opId: string, type: string, a: Answer) =>
   c.query(`insert into sync_ops_applied (op_id, tenant_id, type, result) values ($1, $2, $3, $4::jsonb)`, [opId, tenant, type, JSON.stringify(a)]);
 const later = (op: unknown): Answer => ({ op_id: object(op).op_id ?? null, status: "retry", code: "transient" });
 
-async function transfer(c: Db, tenant: string, login: string, op: Json): Promise<Answer> {
+// A change rung up before the business went live, sent by a till that was off at Go live (0157): answered, so it leaves
+// the till's queue, and not taken. When it was made is the till's clock, put right by how far off that clock was as it
+// sent it. sync_push does the same with its own.
+async function beforeLive(c: Db, tenant: string, op: Json): Promise<boolean> {
+  const at = Number(op.at ?? NaN), sent = Number(op.sent ?? NaN);
+  if (!RUNG_UP.has(String(op.type)) || !Number.isFinite(at)) return false;
+  const live = (await c.query(`select data->>'live' as live, extract(epoch from clock_timestamp())::float8 * 1000 as now from pos_settings where tenant_id = $1 and data->>'live' ~ '^[0-9]{1,15}$'`, [tenant])).rows[0];
+  return live !== undefined && at + (Number.isFinite(sent) ? live.now - sent : 0) < Number(live.live);
+}
+
+// the database is busy, or gave up waiting for another till: worth sending again
+const busy = (state: string) => /^(40|53)/.test(state) || state === "55P03" || state === "57014";
+
+async function ours(c: Db, tenant: string, login: string, op: Json): Promise<Answer> {
   const opId = typeof op.op_id === "string" && UUID.test(op.op_id) ? op.op_id.toLowerCase() : null;
   if (!opId) return { op_id: op.op_id ?? null, status: "rejected", code: "bad-op-id" };
   const was = await stored(c, opId);
   if (was) return was;
   const type = String(op.type);
+  if (await beforeLive(c, tenant, op)) {
+    const answer: Answer = { op_id: opId, status: "applied", data: { dropped: "before-go-live" } };
+    await keep(c, tenant, opId, type, { ...answer, dropped_op: op });
+    return answer;
+  }
   await c.query("savepoint op");
   try {
     const p = object(op.payload);
@@ -136,7 +178,7 @@ async function transfer(c: Db, tenant: string, login: string, op: Json): Promise
     if (!(e instanceof Refusal) && sql.severity !== "ERROR") throw e;
     await c.query("rollback to savepoint op");
     const state = e instanceof Refusal ? "" : (sql.code ?? "");
-    if (/^(40|53)/.test(state) || state === "55P03" || state === "57014") return later(op);
+    if (busy(state)) return later(op);
     let code = "conflict";
     if (state === "23505") {
       const first = await stored(c, opId);
@@ -155,21 +197,81 @@ async function transfer(c: Db, tenant: string, login: string, op: Json): Promise
   }
 }
 
+type Others = (some: unknown[]) => Promise<Answer[]>;
+const given = (op: unknown): Json => object(object(op).payload);
+const onGift = (op: unknown): op is Json => object(op).type === "refund.create" && given(op).gift !== null && typeof given(op).gift === "object" && !Array.isArray(given(op).gift);
+const uuid = (v: unknown): string | null => (typeof v === "string" && UUID.test(v) ? v.toLowerCase() : null);
+
+// Goods brought back on a gift receipt (0167). The refund is stored by sync_push as any other; here is what the slip
+// adds: no money back, its own last day in place of the shop's days to return, and what came back written on it.
+async function giftRefund(c: Db, tenant: string, op: Json, others: Others): Promise<Answer> {
+  const opId = uuid(op.op_id);
+  const p = given(op), gift = object(p.gift), sale = uuid(p.refund_of);
+  // what sync_push refuses by itself, and what it answered before
+  if (!opId || !sale || (await stored(c, opId))) return (await others([op]))[0];
+  const pays = Array.isArray(p.payments) ? p.payments.map((x) => uuid(object(x).payment_type_id)).filter((x) => x !== null) : [];
+  if (await givesMoney(c, tenant, pays)) {
+    const answer: Answer = { op_id: opId, status: "rejected", code: "refund-policy" };
+    await keep(c, tenant, opId, "refund.create", answer);
+    return answer;
+  }
+  const named = Array.isArray(p.lines) ? p.lines.map(object) : null;
+  const byReceiptLine = named?.some((x) => x.receipt_line_id != null)
+    ? new Map((await c.query(`select id, ticket_line_id from receipt_lines where tenant_id = $1 and receipt_id = $2`, [tenant, sale])).rows.map((r) => [r.id, r.ticket_line_id]))
+    : null;
+  const at = typeof p.device_time === "string" && !Number.isNaN(Date.parse(p.device_time)) ? new Date(p.device_time).toISOString() : null;
+  const shown = await showGift(c, tenant, uuid(gift.id), {
+    sale, store: uuid(p.store_id), at,
+    lines: named && named.map((x) => ({ line: uuid(x.ticket_line_id) ?? byReceiptLine?.get(uuid(x.receipt_line_id)) ?? null, qty: Number(x.qty ?? 0) })),
+  });
+  const store = async () => (await others([op]))[0];
+  const answer = shown.opens ? await withWindowOpen(c, tenant, sale, store) : await store();
+  const refund = uuid(object(answer.data).receipt_id);
+  if (answer.status !== "applied" || !refund) return answer;
+  await tookGift(c, tenant, shown, typeof gift.code === "string" ? gift.code : null, refund, sale);
+  return shown.why ? { ...answer, data: { ...object(answer.data), needs_review: true } } : answer;
+}
+
 // What a till pushed, one answer for each in its order. `login` is who the till is signed in as.
 export async function push(c: Db, tenant: string, login: string, ops: unknown[]): Promise<unknown> {
-  const others = async (some: unknown[]): Promise<Answer[]> => (await c.query(`select sync_push($1::uuid, $2::jsonb) as r`, [login, JSON.stringify(some)])).rows[0].r;
-  if (!ops.some(isTransfer)) return others(ops);
+  const others: Others = async (some) => (await c.query(`select sync_push($1::uuid, $2::jsonb) as r`, [login, JSON.stringify(some)])).rows[0].r;
+  // goods that came back, with a slip shown or not, are on none of the sale's slips any more
+  const settle = async (done: unknown[], said: Answer[]) => {
+    const sales = new Set<string>();
+    done.forEach((op, n) => {
+      const sale = object(op).type === "refund.create" && said[n]?.status === "applied" && !said[n].replayed ? uuid(given(op).refund_of) : null;
+      if (sale) sales.add(sale);
+    });
+    for (const sale of sales) await settleGifts(c, tenant, sale);
+  };
+  // The customer has the goods by now, so a slip that can't be read for some reason must not keep the refund out.
+  const onSlip = async (op: Json): Promise<Answer> => {
+    await c.query("savepoint slip");
+    try {
+      const answer = await giftRefund(c, tenant, op, others);
+      await c.query("release savepoint slip");
+      return answer;
+    } catch (e) {
+      const sql = e as { code?: string; severity?: string; message?: string };
+      if (sql.severity !== "ERROR") throw e;
+      await c.query("rollback to savepoint slip");
+      if (busy(sql.code ?? "")) return later(op);
+      console.error(`gift receipt of refund ${String(op.op_id)}, unexpected:`, sql.message);
+      return (await others([op]))[0];
+    }
+  };
+  const apart = (op: unknown) => isOurs(op) || onGift(op);
   // sync_push refuses the batch of a login that is not there any more; given nothing to do, that is all it does
-  if (isTransfer(ops[0])) await others([]);
+  if (apart(ops[0])) await others([]);
   const out: Answer[] = [];
   while (out.length < ops.length) {
     const from = out.length;
     const op = ops[from];
-    if (isTransfer(op)) out.push(await transfer(c, tenant, login, op));
-    else {
-      const next = ops.findIndex((x, n) => n > from && isTransfer(x));
-      out.push(...(await others(ops.slice(from, next < 0 ? ops.length : next))));
-    }
+    const next = ops.findIndex((x, n) => n > from && apart(x));
+    const some = apart(op) ? [op] : ops.slice(from, next < 0 ? ops.length : next);
+    const answers = isOurs(op) ? [await ours(c, tenant, login, op)] : onGift(op) ? [await onSlip(op)] : await others(some);
+    await settle(some, answers);
+    out.push(...answers);
     // the database is busy: what follows waits for it, so that nothing is done out of its order
     if (out[out.length - 1].status === "retry") return [...out, ...ops.slice(out.length).map(later)];
   }

@@ -150,6 +150,14 @@ class DocBuilder @Inject constructor(
         printing.send(p, bytes, "Credit note ${d.number}", bytes).getOrThrow()
     }
 
+    // A gift receipt, out of the cashier's printer.
+    suspend fun printGift(doc: com.restopos.core.print.GiftDoc): Result<Unit> = runCatching {
+        val p = printing.receiptPrinter() ?: throw PrintError(if (Journey.alone) "No receipt printer is set up. Add one in Settings, under This till, Set-up, Printer." else "No receipt printer is set up. Add one in the back office, under Printers.")
+        val s = printing.settings()
+        val bytes = Docs.gift(doc, printing.shop(), printing.paper(p), printing.logo(s, p))
+        printing.send(p, bytes, "Gift receipt ${doc.code}", bytes).getOrThrow()
+    }
+
     // A deposit's slip (0113), out of the cashier's printer; the drawer opens
     // when cash moved with it.
     suspend fun printDeposit(d: com.restopos.core.print.DepositDoc, openDrawer: Boolean): Result<Unit> = runCatching {

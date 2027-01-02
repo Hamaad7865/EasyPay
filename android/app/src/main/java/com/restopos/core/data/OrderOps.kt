@@ -387,6 +387,64 @@ class OrderOps @Inject constructor(
         docs.print(docFor(r).copy(fiscal = fiscalOf(r.id))).getOrThrow()
     }
 
+    // What of a sale can go on a gift receipt, and until when. lines: null for a
+    // sale that can only come back whole. leftOut: what was sold at a discount,
+    // in a shop that gives no gift receipt for that.
+    data class Giftable(val until: java.time.LocalDate, val lines: List<RefundLine>?, val leftOut: List<String> = emptyList(), val none: Boolean = false)
+
+    suspend fun giftable(receiptId: String): Giftable? {
+        val r = db.ops().receipt(receiptId)?.takeIf { it.type == "sale" } ?: return null
+        val settings = PosSettings.parse(db.ops().settings())
+        val until = GiftReceipts.until(r.device_time, settings) ?: return null
+        val lines = refundable(receiptId)
+        if (settings.giftDiscounted) return Giftable(until, lines, none = lines?.none { it.left > 0 } ?: (db.ops().refundCount(receiptId) > 0))
+        val sold = db.receipts().lines(receiptId)
+        val cheap = sold.filter { l ->
+            GiftReceipts.discounted(r, l) || l.ticket_line_id?.let { db.tickets().line(it) }?.item_id
+                ?.let { item -> db.gifts().promoted(item, db.tickets().line(l.ticket_line_id)?.variant_id ?: "", r.device_time, l.unit_price) > 0 } == true
+        }
+        // a sale that comes back whole or not at all goes on one whole or not at all
+        if (lines == null) return Giftable(until, null, cheap.map { it.name_snapshot }, none = cheap.isNotEmpty() || db.ops().refundCount(receiptId) > 0)
+        val out = cheap.mapNotNull { it.ticket_line_id }.toSet()
+        val on = lines.filter { it.id !in out }
+        return Giftable(until, on, lines.filter { it.id in out && it.left > 0 }.map { it.name }, none = on.none { it.left > 0 })
+    }
+
+    // The sale without its prices, for whoever is given the goods to exchange
+    // them with (GiftReceipts). picks: what is on it, order line id to quantity;
+    // null: all that can be. Each one printed is kept, under its own number,
+    // once it is on paper: one that did not print is no gift receipt.
+    suspend fun printGift(receiptId: String, picks: Map<String, Int>?): Result<Unit> = runCatching {
+        val r = db.ops().receipt(receiptId) ?: error("That receipt is not on this tablet")
+        require(r.type == "sale") { "A refund has no gift receipt" }
+        val settings = PosSettings.parse(db.ops().settings())
+        require(settings.retail && settings.giftReceipts) { "Gift receipts are switched off. Switch them on in the back office, under Gift receipts." }
+        val can = giftable(receiptId) ?: error("The last exchange date of this receipt has passed")
+        require(!can.none) { if (can.leftOut.isEmpty()) "Everything on this receipt has already come back" else "This shop gives no gift receipt for goods sold at a discount" }
+        val goods = if (can.lines == null) db.receipts().lines(receiptId).map { GiftReceipts.Line(it.ticket_line_id ?: "", it.name_snapshot, it.qty) }
+        else can.lines.mapNotNull { l -> (if (picks == null) l.left else (picks[l.id] ?: 0).coerceAtMost(l.left)).takeIf { it > 0 }?.let { GiftReceipts.Line(l.id, l.name, it) } }
+        require(goods.isNotEmpty()) { "Pick what is on the gift receipt" }
+        val tenant = session.tenantId() ?: error("no tenant")
+        val store = session.storeId() ?: error("no store")
+        val device = session.deviceId() ?: error("no device")
+        val now = System.currentTimeMillis()
+        val slip = com.restopos.core.database.GiftReceiptEntity(
+            Uuid7.next(), tenant, store, device, GiftReceipts.newCode(), r.id, can.until.toString(), GiftReceipts.write(goods), printed_by = staff.id(), printed_at = now,
+        )
+        docs.printGift(com.restopos.core.print.GiftDoc(r.number, slip.code, r.device_time, can.until, goods.map { com.restopos.core.print.GiftLine(it.qty, it.name) }, settings.giftNote)).getOrThrow()
+        db.withTransaction {
+            db.gifts().upsert(listOf(slip))
+            db.outbox().enqueue(op("gift.print", buildJsonObject {
+                put("id", slip.id); put("code", slip.code); put("receipt_id", r.id); put("store_id", store); put("device_id", device)
+                put("valid_to", slip.valid_to); put("printed_at", Instant.ofEpochMilli(now).toString())
+                if (can.lines != null) put("lines", buildJsonArray {
+                    goods.forEach { l -> add(buildJsonObject { put("ticket_line_id", l.id); put("qty", l.qty) }) }
+                })
+            }))
+        }
+        pushNow(context)
+    }
+
     // The receipt as plain text, to send by e-mail or message.
     suspend fun receiptText(receiptId: String): String? {
         val r = db.ops().receipt(receiptId) ?: return null
@@ -491,6 +549,18 @@ class OrderOps @Inject constructor(
         return shares.sumOf { s -> picks[s.line.id]?.takeIf { it > 0 }?.let { q -> RefundCalc.parts(s, done[s.line.id] ?: 0, q).total } ?: 0L }
     }
 
+    // Who may take goods back: inside the window whoever is at the till, past it
+    // the right to refund, held or approved. The window is the shop's days to
+    // return, or the date printed on the gift receipt the goods came back on.
+    fun allowReturn(settings: PosSettings, soldAt: Long, slip: com.restopos.core.database.GiftReceiptEntity?, approver: StaffMember?) {
+        val now = System.currentTimeMillis()
+        when {
+            slip != null -> if (GiftReceipts.past(slip, now)) staff.allow("sale.refund", "exchange past the gift receipt's date", approver)
+            !settings.retail || ReturnRules.pastWindow(soldAt, now, settings.returnDays) ->
+                staff.allow("sale.refund", if (settings.retail && settings.returnDays > 0) "return past the ${settings.returnDays}-day window" else "refund", approver)
+        }
+    }
+
     // A refund gives a receipt back, whole or in part, in the payment type
     // chosen. picks names what comes back (order line id to quantity, in
     // thousandths); with none, everything not yet given back does. The server
@@ -508,9 +578,11 @@ class OrderOps @Inject constructor(
     // quiet: nothing is printed or sent here; whoever asked does both.
     // openDrawer: off while the money stays in it, to be settled with what the
     // customer takes instead (takeBack, EditNote).
+    // gift: the gift receipt it was brought back on (its id). Its slip goes to someone other than
+    // who paid, so it leaves out who that was, their points and their account.
     suspend fun refund(
         receiptId: String, reason: String, paymentTypeId: String, approver: StaffMember? = null, picks: Map<String, Int>? = null, restock: Boolean = true,
-        toExchange: Long = 0, quiet: Boolean = false, note: NoteSpec? = null, openDrawer: Boolean = true,
+        toExchange: Long = 0, quiet: Boolean = false, note: NoteSpec? = null, openDrawer: Boolean = true, gift: String? = null,
     ): Result<ReceiptEntity> = runCatching {
         require(reason.isNotBlank()) { "Say why it is refunded" }
         val orig = db.ops().receipt(receiptId) ?: error("That receipt is not on this tablet")
@@ -519,9 +591,10 @@ class OrderOps @Inject constructor(
         // returns alone; past it, and always with a window of 0, the right to
         // refund is needed, held or approved. A restaurant: as it always was.
         val settings = PosSettings.parse(db.ops().settings())
-        if (!settings.retail || ReturnRules.pastWindow(orig.device_time, System.currentTimeMillis(), settings.returnDays)) {
-            staff.allow("sale.refund", if (settings.retail && settings.returnDays > 0) "return past the ${settings.returnDays}-day window" else "refund", approver)
-        }
+        // On a gift receipt the date printed on it is the window (0167).
+        val slip = gift?.let { db.gifts().slip(it) ?: error("That gift receipt is not on this till") }
+        require(slip == null || slip.receipt_id == receiptId) { "That gift receipt is for another sale" }
+        allowReturn(settings, orig.device_time, slip, approver)
         val already = db.ops().refundedOf(receiptId)
         val shares = shares(orig)
         val done = db.ops().refundedQty(receiptId).associate { it.line_id to it.total.toInt() }
@@ -626,7 +699,7 @@ class OrderOps @Inject constructor(
             pointsTaken = pointsTaken.takeIf { it > 0 }, pointsBack = pointsBack.takeIf { it > 0 },
             // an exchange's slip says none: its new sale's receipt, printed after it, has the balance after both
             pointsBalance = pointsOf?.takeIf { toExchange == 0L }?.let { it.points + pointsBack - pointsTaken },
-        )
+        ).let { if (slip != null) it.copy(customer = null, owed = null, pointsTaken = null, pointsBack = null, pointsBalance = null) else it }
         val refund = ReceiptEntity(
             id, tenant, store, deviceId, orig.ticket_id, number, type = "refund", refund_of = orig.id,
             subtotal = parts?.sub ?: orig.subtotal, discount_total = parts?.disc ?: orig.discount_total, tax_total = parts?.tax ?: orig.tax_total,
@@ -675,6 +748,8 @@ class OrderOps @Inject constructor(
             if (note != null && noteType != null) {
                 db.notes().upsert(listOf(CreditNoteEntity(note.id, tenant, store, deviceId, noteNumber, toNote, toNote, id, note.customerId, note.validTo, issued_by = staff.id(), created_at = now)))
             }
+            // what came back is no longer on the gift receipt
+            if (slip != null) db.gifts().upsert(listOf(GiftReceipts.after(slip, back?.associate { (s, q) -> s.line.id to q })))
             db.catalog().upsertDevices(listOf((issued?.device ?: device).copy(last_receipt_seq = seq)))
             issued?.let { db.mra().insert(it.entity) }
             db.outbox().enqueue(op("refund.create", buildJsonObject {
@@ -698,6 +773,7 @@ class OrderOps @Inject constructor(
                 })
                 staff.approvedBy("sale.refund", approver)?.let { put("approved_by", it) }
                 if (!restock) put("restock", false)
+                if (slip != null) put("gift", buildJsonObject { put("id", slip.id); put("code", slip.code) })
                 if (pointsMoved) put("points", buildJsonObject {
                     put("customer_id", orig.customer_id!!); put("taken", pointsTaken); put("back", pointsBack)
                 })

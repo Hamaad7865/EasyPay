@@ -45,6 +45,7 @@ import com.restopos.core.database.ReceiptLineEntity
 import com.restopos.core.database.ReceiptLineModEntity
 import com.restopos.core.database.ReceiptLineTaxEntity
 import com.restopos.core.database.CreditNoteEntity
+import com.restopos.core.database.GiftReceiptEntity
 import com.restopos.core.database.PromotionEntity
 import com.restopos.core.database.ReceiptPaymentEntity
 import kotlinx.serialization.json.JsonElement
@@ -461,6 +462,17 @@ class PullApplier @Inject constructor(private val db: TillDatabase) {
                         id(it), str(it, "tenant_id") ?: "", str(it, "store_id") ?: store, str(it, "device_id") ?: "", str(it, "number") ?: return@mapNotNull null,
                         lng(it, "amount") ?: 0, lng(it, "balance") ?: 0, str(it, "refund_id") ?: "", str(it, "customer_id"), str(it, "valid_to")?.take(10),
                         str(it, "status") ?: "open", str(it, "issued_by"), time(it, "created_at") ?: System.currentTimeMillis(), lng(it, "server_seq"), pulled = true,
+                    )
+                })
+            }
+            // A shop's gift receipts (server 0167), as the server has them: one
+            // cancelled in the back office, or used at another till, is so here too.
+            changes["gift_receipts"]?.let { rows ->
+                db.gifts().upsert(rows.mapNotNull {
+                    GiftReceiptEntity(
+                        id(it), str(it, "tenant_id") ?: "", str(it, "store_id") ?: store, str(it, "device_id") ?: "", str(it, "code") ?: return@mapNotNull null,
+                        str(it, "receipt_id") ?: return@mapNotNull null, str(it, "valid_to")?.take(10) ?: return@mapNotNull null, it.jsonObject["lines"]?.toString() ?: "[]",
+                        str(it, "status") ?: "open", str(it, "void_reason"), str(it, "printed_by"), time(it, "printed_at") ?: System.currentTimeMillis(), lng(it, "server_seq"),
                     )
                 })
             }

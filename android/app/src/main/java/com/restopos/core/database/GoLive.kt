@@ -37,7 +37,7 @@ interface GoLiveDao {
     suspend fun clearRungUp() {
         lineMods(); lineTaxes(); lines(); receiptTaxes(); receiptMods(); receiptLines(); receiptPayments(); receiptsAll()
         kdsParts(); kdsOut(); kdsTickets(); ticketsAll()
-        accountPaymentLines(); accountPayments(); accountBills(); depositPayments(); depositLines(); depositsAll(); creditNotes()
+        accountPaymentLines(); accountPayments(); accountBills(); depositPayments(); depositLines(); depositsAll(); creditNotes(); giftReceipts()
         cash(); drawerCounts(); dayCloses(); shifts(); punches(); bookings(); requests(); guestOrders(); tillLog()
     }
     // Delete all transactions in the back office (server 0155, OfficeClear):
@@ -50,7 +50,7 @@ interface GoLiveDao {
     suspend fun clearDeletedInOffice() {
         lineMods(); lineTaxes(); lines(); receiptTaxes(); receiptMods(); receiptLines(); receiptPayments(); receiptsAll()
         kdsParts(); kdsOut(); kdsTickets(); ticketsAll()
-        accountPaymentLines(); accountPayments(); accountBills(); depositPayments(); depositLines(); depositsAll(); creditNotes()
+        accountPaymentLines(); accountPayments(); accountBills(); depositPayments(); depositLines(); depositsAll(); creditNotes(); giftReceipts()
         cash(); drawerCounts(); dayCloses(); shifts(); punches(); bookings(); paymentLog()
     }
     @Query("DELETE FROM till_log WHERE kind = 'payment'") suspend fun paymentLog()
@@ -74,6 +74,7 @@ interface GoLiveDao {
     @Query("DELETE FROM deposit_lines") suspend fun depositLines()
     @Query("DELETE FROM deposits") suspend fun depositsAll()
     @Query("DELETE FROM credit_notes") suspend fun creditNotes()
+    @Query("DELETE FROM gift_receipts") suspend fun giftReceipts()
     @Query("DELETE FROM cash_movements") suspend fun cash()
     @Query("DELETE FROM drawer_counts") suspend fun drawerCounts()
     @Query("DELETE FROM day_closes") suspend fun dayCloses()

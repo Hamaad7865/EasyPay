@@ -78,6 +78,8 @@ class Hand private constructor(private val scene: ComposeScene, private val owne
         for (i in 1..30) { if (at.isNotEmpty()) break; wait(120); at = find() }
         if (at.isEmpty()) lost("no \"$text\" to tap")
         val n = if (first) at.first() else at.last()
+        // a message lies over the keys at the foot of the screen for some seconds, and would take the tap
+        if (n.y > height * 0.85f) for (i in 1..60) { if (com.restopos.core.ui.Toaster.text.value == null) break; wait(100) }
         click(n.x, n.y); wait(wait)
     }
     fun maybe(text: String) { if (all().any { it == text }) tap(text) }

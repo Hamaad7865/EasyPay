@@ -1,3 +1,4 @@
+import { FLAGGED } from "@/lib/gift-receipts";
 import { tenantContext } from "@/lib/tenant";
 import { readTenant } from "@/lib/db";
 import { listed, waiting } from "@/lib/open-sales";
@@ -39,7 +40,7 @@ const SQL = `
   )
   select
     (select count(*)::int from receipts r
-      where r.deleted_at is null and r.tenant_id = $1 and r.needs_review
+      where r.deleted_at is null and r.tenant_id = $1 and ${FLAGGED}
         and (not exists (select 1 from receipt_reviews v where v.tenant_id = r.tenant_id and v.receipt_id = r.id and v.deleted_at is null)
           or exists (select 1 from receipt_reviews v where v.tenant_id = r.tenant_id and v.receipt_id = r.id and v.deleted_at is null and v.resolved_at is null))) as flagged,
     (select count(*)::int from bookings b where b.tenant_id = $1 and b.deleted_at is null and b.status = 'pending' and b.booked_for > now() - interval '15 minutes') as pending,

@@ -250,8 +250,11 @@ class RetailViewModel @Inject constructor(
     // A receipt's own barcode is looked for first (its number is nothing like
     // a product's code): the receipt opens, for a refund, an exchange or
     // another copy. onReceipt takes its id to the Receipts screen.
-    fun scanned(code: String, onReceipt: (String) -> Unit = {}, onNote: (String) -> Unit = {}, onDeposit: (String) -> Unit = {}) = viewModelScope.launch {
+    fun scanned(code: String, onReceipt: (String) -> Unit = {}, onNote: (String) -> Unit = {}, onDeposit: (String) -> Unit = {}, onGift: (String) -> Unit = {}) = viewModelScope.launch {
         query.value = ""
+        // a gift receipt: Receipts opens on what is on it, to be exchanged
+        val gift = com.restopos.core.data.GiftReceipts.code(code)
+        if (gift != null && db.gifts().byCode(gift) != null) { onGift(gift); return@launch }
         // a deposit's slip (0113): the Deposits screen opens on it
         db.deposits().byNumber(code.trim().uppercase())?.let { d ->
             Scanner.say(true, "Deposit · ${d.number}")
@@ -280,6 +283,9 @@ class RetailViewModel @Inject constructor(
                     setCustomer(c.id)
                     val loyal = com.restopos.core.data.PosSettings.parse(db.ops().settings()).loyalty
                     Scanner.say(true, "${c.name} on the sale" + if (loyal) " · Points ${Money.format(c.points)}" else "")
+                } else if (gift != null) {
+                    // printed at a till that has not sent it yet, or this one has not heard of it
+                    Toaster.say("This till does not know gift receipt $gift yet. Let it sync and scan it again."); Scanner.say(false, "Not known yet · $gift")
                 } else { Toaster.say("No product has the code ${f.code}. Nothing was added."); Scanner.say(false, "No match · ${f.code}") }
             }
         }

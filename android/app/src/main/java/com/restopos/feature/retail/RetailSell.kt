@@ -102,11 +102,12 @@ private const val BARS = "M4 6v12M8 6v12M11 6v12M15 6v12M18 6v12M20 6v12"
 // more: the till's cash drawer, behind the More sheet's drawer and cash keys.
 // onReceipts: where a refund or an exchange starts. onReceipt: a receipt's
 // barcode was scanned here; its id goes to the Receipts screen, which opens it.
+// onGift: a gift receipt's barcode was scanned; the Receipts screen reads it.
 // onNote: a credit note's slip was scanned here; its number goes to Pay.
 // onFast: the sale paid in cash, the exact amount, without the payment screen.
 @Composable
 // onDeposits: the Deposits screen, on the deposit whose slip was scanned if any (0113).
-fun RetailSellScreen(vm: RetailViewModel, more: MoreViewModel, onPay: () -> Unit, onFast: () -> Unit, onReceipts: () -> Unit, onReceipt: (String) -> Unit, onStock: () -> Unit, onNote: (String) -> Unit = {}, onDeposits: (String?) -> Unit = {}, onAccounts: () -> Unit = {}) {
+fun RetailSellScreen(vm: RetailViewModel, more: MoreViewModel, onPay: () -> Unit, onFast: () -> Unit, onReceipts: () -> Unit, onReceipt: (String) -> Unit, onStock: () -> Unit, onNote: (String) -> Unit = {}, onDeposits: (String?) -> Unit = {}, onAccounts: () -> Unit = {}, onGift: (String) -> Unit = {}) {
     val ui by vm.ui.collectAsState()
     val picking by vm.picking.collectAsState()
     val asking by vm.asking.collectAsState()
@@ -116,7 +117,7 @@ fun RetailSellScreen(vm: RetailViewModel, more: MoreViewModel, onPay: () -> Unit
     var noting by remember { mutableStateOf<SaleLine?>(null) }
     LaunchedEffect(Unit) { vm.open() }
     // while this screen is open, a scanned barcode rings its product up, and a receipt's opens the receipt
-    LaunchedEffect(Unit) { Scanner.codes.collect { vm.scanned(it, onReceipt, onNote, onDeposit = { n -> onDeposits(n) }) } }
+    LaunchedEffect(Unit) { Scanner.codes.collect { vm.scanned(it, onReceipt, onNote, onDeposit = { n -> onDeposits(n) }, onGift = onGift) } }
 
     // On a screen that is not tall (a 10-inch, where the till is drawn larger: core/ui/ScreenFit)
     // the sale gives way, as an order's does: its head, its keys and Pay are a little
@@ -280,14 +281,15 @@ private fun Sale(
                 if (ui.totals.rounding != 0L) Small("Rounding", Money.format(ui.totals.rounding))
             }
             // an exchange: what is left once the goods that come back have paid
-            // their part, and what the shop's policy does with goods worth more
+            // their part, and what the shop's policy does with goods worth more:
+            // where no money goes back, how much the customer must still add
             val state = if (exchange == null || ui.empty) null else ReturnRules.payState(exchange.policy, ui.totals.total, exchange.credit)
             val due = if (exchange == null || ui.empty) ui.totals.total else ui.totals.total - exchange.credit
             val settled = state == ReturnRules.PayState.Even
             val short = state is ReturnRules.PayState.Short
             TotalRow(
-                when (state) { is ReturnRules.PayState.Back -> "Give back"; is ReturnRules.PayState.Note -> "On a credit note"; is ReturnRules.PayState.Short -> "Pick something worth at least"; else -> L.total },
-                ui.count, Money.format(if (state is ReturnRules.PayState.Short) exchange!!.credit else if (due < 0) -due else due), low,
+                when (state) { is ReturnRules.PayState.Back -> "Give back"; is ReturnRules.PayState.Note -> "On a credit note"; is ReturnRules.PayState.Short -> "Still to add"; else -> L.total },
+                ui.count, Money.format(if (due < 0) -due else due), low,
             )
             val key = if (low) 40.dp else 44.dp
             // Deposit (0113): the sale held for the customer, with part paid; not on an exchange or a collection
@@ -308,7 +310,7 @@ private fun Sale(
                 // an exchange is settled on the payment screen, which asks how the difference goes
                 if (exchange == null) FastKey(!ui.empty, SellFit.fast(narrow)) { if (vm.mayPay()) onFast() }
                 PayKey(
-                    when (state) { is ReturnRules.PayState.Back -> "Give back"; is ReturnRules.PayState.Note -> "Credit note"; is ReturnRules.PayState.Short -> "Short of the return"; else -> if (settled) "Exchange" else L.pay },
+                    when (state) { is ReturnRules.PayState.Back -> "Give back"; is ReturnRules.PayState.Note -> "Credit note"; is ReturnRules.PayState.Short -> "Add more to exchange"; else -> if (settled) "Exchange" else L.pay },
                     !ui.empty && !short,
                 ) { if (vm.mayPay()) onPay() }
             }

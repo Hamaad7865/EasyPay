@@ -59,6 +59,12 @@ data class CreditNoteDoc(
     val fromLabel: String = "From exchange of",
 )
 
+// A sale without its prices, for whoever is given the goods (core/data/
+// GiftReceipts): until when they can be exchanged, the shop's conditions, and
+// the slip's own number in bars.
+data class GiftDoc(val number: String, val code: String, val soldAt: Long, val lastDay: java.time.LocalDate, val lines: List<GiftLine>, val note: String = "")
+data class GiftLine(val qty: Int, val name: String)
+
 // A deposit's slip (server 0113): taken, paid on, or cancelled. title says
 // which; the goods held, what they come to, what is paid and left to pay,
 // the date to collect by, and what happens if they are not collected. The
@@ -419,6 +425,30 @@ object Docs {
         p.barcode(d.number)
         p.end(paper)
         return p.bytes()
+    }
+
+    // A gift receipt. It is no proof of what was paid, so it has no amount anywhere.
+    fun gift(d: GiftDoc, shop: Shop, paper: Paper, logo: Raster? = null): ByteArray = giftPage(d, shop, paper, logo).bytes()
+    internal fun giftPage(d: GiftDoc, shop: Shop, paper: Paper, logo: Raster? = null): EscPos {
+        val p = page(paper)
+        p.head(shop, logo)
+        p.rule()
+        p.align(EscPos.Align.Center).bold(true).big(true).line("GIFT RECEIPT").big(false).bold(false).align(EscPos.Align.Left)
+        p.rule()
+        p.row("Receipt", d.number)
+        p.row("Sold", stamp(d.soldAt).substringBefore(' '))
+        p.bold(true).row("Last exchange date", d.lastDay.format(java.time.format.DateTimeFormatter.ofPattern("dd/MM/yyyy", Locale.US))).bold(false)
+        p.rule()
+        d.lines.forEach { l -> p.wrapped("${qty(l.qty)} x ${l.name}") }
+        p.rule()
+        // what to do with it, and then the shop's own conditions, each of its lines on a line of its own
+        val note = d.note.lines().map { it.trim() }.filter { it.isNotEmpty() }
+        p.wrapped(listOfNotNull("Bring this receipt to exchange.", note.firstOrNull()).joinToString(" "))
+        note.drop(1).forEach { p.wrapped(it) }
+        p.line()
+        p.barcode(d.code)
+        p.end(paper)
+        return p
     }
 
     fun deposit(d: DepositDoc, shop: Shop, paper: Paper, decimals: Int, logo: Raster? = null, openDrawer: Boolean = false): ByteArray {

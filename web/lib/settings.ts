@@ -32,6 +32,13 @@ export type PosSettings = {
   returns: "exchange" | "credit" | "refund";
   returnDays: number;
   noteMonths: number;
+  // A shop's gift receipts (migration 0167): given or not; how many days after
+  // the sale the goods can be exchanged on one; the conditions printed on it;
+  // and whether goods sold at a discount can be on one.
+  giftReceipts: "on" | "off";
+  giftDays: number;
+  giftNote: string;
+  giftDiscounted: "yes" | "no";
   // A shop's promotions (migration 0110): days without a sale that make a
   // product a slow mover, and days a promotion may sit unsold before it is
   // flagged to be reduced again.
@@ -89,6 +96,10 @@ export const DEFAULT_SETTINGS: PosSettings = {
   returns: "exchange",
   returnDays: 7,
   noteMonths: 6,
+  giftReceipts: "on",
+  giftDays: 14,
+  giftNote: "No cash refund. Items must be unused, with their original tag.",
+  giftDiscounted: "yes",
   slowMoverDays: 30,
   promoStillDays: 14,
   dueReminderMinutes: 0,
@@ -149,6 +160,11 @@ export function withDefaults(raw: unknown): PosSettings {
     returns: d.returns === "credit" || d.returns === "refund" ? d.returns : "exchange",
     returnDays: typeof d.returnDays === "number" && d.returnDays >= 0 && d.returnDays <= 365 ? Math.round(d.returnDays) : 7,
     noteMonths: typeof d.noteMonths === "number" && d.noteMonths >= 0 && d.noteMonths <= 36 ? Math.round(d.noteMonths) : 6,
+    giftReceipts: d.giftReceipts === "off" ? "off" : "on",
+    giftDays: typeof d.giftDays === "number" && d.giftDays >= 1 && d.giftDays <= 365 ? Math.round(d.giftDays) : DEFAULT_SETTINGS.giftDays,
+    // saved empty stays empty: the slip then has only what to do with it
+    giftNote: str(d.giftNote, DEFAULT_SETTINGS.giftNote).trim().slice(0, 300),
+    giftDiscounted: d.giftDiscounted === "no" ? "no" : "yes",
     slowMoverDays: typeof d.slowMoverDays === "number" && d.slowMoverDays >= 1 && d.slowMoverDays <= 365 ? Math.round(d.slowMoverDays) : 30,
     promoStillDays: typeof d.promoStillDays === "number" && d.promoStillDays >= 1 && d.promoStillDays <= 365 ? Math.round(d.promoStillDays) : 14,
     dueReminderMinutes: typeof d.dueReminderMinutes === "number" && d.dueReminderMinutes >= 1 && d.dueReminderMinutes <= 120 ? Math.round(d.dueReminderMinutes) : 0,

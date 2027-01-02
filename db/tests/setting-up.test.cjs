@@ -52,6 +52,8 @@ const CLEARED = [
   'till_requests', 'device_activity', 'device_keys', 'pos_devices',
   // a shop's credit notes (0109) and deposits (0113): made at its tills
   'credit_notes', 'deposits', 'deposit_lines', 'deposit_payments',
+  // a shop's gift receipts (0167)
+  'gift_receipts',
   // its customer accounts (0114): bills and the money paid on them, made at its tills
   'account_bills', 'account_payments', 'account_payment_lines',
   // invoices made in the back office while trying it (0159)

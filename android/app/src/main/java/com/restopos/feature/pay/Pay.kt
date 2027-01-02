@@ -123,6 +123,8 @@ data class PayDone(
     val earned: Long = 0, val pointsBalance: Long? = null,
     // the order, when it was paid in parts: Print, Email and WhatsApp then give all of it
     val master: String? = null,
+    // a shop: its gift receipt can be exchanged until then; null where none is offered
+    val giftUntil: java.time.LocalDate? = null,
 )
 
 // A payment is taken, and the cashier is asked whether it gets a receipt: a
@@ -448,7 +450,7 @@ class PayViewModel @Inject constructor(
             edit = edit,
             loaded = true, gone = unpaid.isEmpty(), title = title, kind = kind,
             split = if (ex != null) "full" else split ?: cur.split, n = if (cur.loaded) cur.n else maxOf(2, t.covers ?: 2),
-            exchangeOf = ex?.number, credit = ex?.credit ?: 0, policy = settings.returns,
+            exchangeOf = ex?.number, credit = ex?.credit ?: 0, policy = if (ex?.gift != null) com.restopos.core.data.GiftReceipts.policy(settings.returns) else settings.returns,
             noteType = if (settings.retail) db.notes().paymentType() else null,
             account = if (settings.accounts) {
                 val c = t.customer_id?.let { db.customers().customer(it) }
@@ -665,7 +667,7 @@ class PayViewModel @Inject constructor(
                         sale.id, sale.total, difference?.change ?: 0,
                         listOfNotNull("returned goods", m?.name?.takeIf { s.amount > 0 }).joinToString(" and "),
                         s.kind, null, t?.phone ?: customer?.phone, customer?.email,
-                        exchange = true, back = s.back, backBy = m?.name?.takeIf { s.back > 0 }, note = s.noteOut,
+                        exchange = true, back = s.back, backBy = m?.name?.takeIf { s.back > 0 }, note = s.noteOut, giftUntil = giftUntil(sale.device_time),
                     ))
                 },
                 onFailure = { _ui.value = s.copy(busy = false); Toaster.say(it.message) },
@@ -729,7 +731,7 @@ class PayViewModel @Inject constructor(
                         back = back, backBy = edit?.by?.takeIf { back > 0 },
                         onAccount = onAcc, owes = if (onAcc > 0 && customer != null) db.accounts().balance(customer.id) else 0,
                         earned = receipt.points_earned, pointsBalance = customer?.takeIf { s.points != null || receipt.points_earned > 0 }?.points,
-                        master = master,
+                        master = master, giftUntil = if (master == null) giftUntil(receipt.device_time) else null,
                     ))
                 } else {
                     // an amount discount is given once, not on every guest's receipt
@@ -750,6 +752,13 @@ class PayViewModel @Inject constructor(
 
     fun printCopy(d: PayDone) = viewModelScope.launch {
         (if (d.master != null) orderOps.printMaster(d.master) else orderOps.printCopy(d.receiptId)).fold({ Toaster.say("Receipt sent to printer") }, { Toaster.say(it.message) })
+    }
+
+    private suspend fun giftUntil(soldAt: Long): java.time.LocalDate? =
+        com.restopos.core.data.GiftReceipts.until(soldAt, PosSettings.parse(db.ops().settings()))
+    suspend fun giftable(d: PayDone) = orderOps.giftable(d.receiptId)
+    fun printGift(d: PayDone, picks: Map<String, Int>?) = viewModelScope.launch {
+        orderOps.printGift(d.receiptId, picks).fold({ Toaster.say("Gift receipt sent to printer") }, { Toaster.say(it.message) })
     }
 
     suspend fun receiptText(d: PayDone): String? = if (d.master != null) orderOps.masterText(d.master) else orderOps.receiptText(d.receiptId)
@@ -894,7 +903,7 @@ fun PayScreen(vm: PayViewModel, onBack: () -> Unit, onSplit: () -> Unit, onFinis
                     ui.exchangeOf?.let { Row { T("Returned · $it", 14.sp, 700, V.GreenText); Gap(); T("− ${Money.format(ui.credit)}", 14.sp, 700, V.GreenText) } }
                     ui.edit?.takeIf { ui.net }?.let { e -> Row { T("Taken off · ${e.order}", 14.sp, 700, V.GreenText); Gap(); T("− ${Money.format(e.credit)}", 14.sp, 700, V.GreenText) } }
                     Row(Modifier.padding(top = 2.dp), verticalAlignment = Alignment.Bottom) {
-                        T(when { ui.giveBack > 0 -> "To give back"; ui.net -> "To pay"; ui.exchangeOf == null -> "Remaining"; ui.back > 0 -> "To give back"; ui.noteOut > 0 -> "On a credit note"; ui.shortBy > 0 -> "Short of the return"; else -> "To pay" }, 16.sp, 700)
+                        T(when { ui.giveBack > 0 -> "To give back"; ui.net -> "To pay"; ui.exchangeOf == null -> "Remaining"; ui.back > 0 -> "To give back"; ui.noteOut > 0 -> "On a credit note"; ui.shortBy > 0 -> "Still to add"; else -> "To pay" }, 16.sp, 700)
                         Gap()
                         T(Money.format(when { ui.giveBack > 0 -> ui.giveBack; ui.net -> ui.due; ui.exchangeOf == null -> ui.remaining; ui.back > 0 -> ui.back; ui.noteOut > 0 -> ui.noteOut; ui.shortBy > 0 -> ui.shortBy - ui.remaining; else -> ui.amount }), 26.sp, 800, spacing = (-0.5).sp)
                     }
@@ -1239,8 +1248,13 @@ private fun Done(d: PayDone, vm: PayViewModel, onFinish: () -> Unit) {
                 VBtn("Email", Modifier.weight(1f)) {
                     scope.launch { vm.receiptText(d)?.let { text -> share(context, text, "Your receipt", d.email, whatsapp = false)?.let { Toaster.say(it) } } }
                 }
-                VBtn("WhatsApp", Modifier.weight(1f)) {
+                VBtn("WhatsApp", Modifier.weight(if (d.giftUntil != null) 1.25f else 1f), pad = 6.dp) {
                     scope.launch { vm.receiptText(d)?.let { text -> share(context, text, "Your receipt", d.phone, whatsapp = true)?.let { Toaster.say(it) } } }
+                }
+                if (d.giftUntil != null) {
+                    var goods by remember { mutableStateOf<com.restopos.core.data.OrderOps.Giftable?>(null) }
+                    VBtn("Gift receipt", Modifier.weight(1.25f), pad = 6.dp) { scope.launch { goods = vm.giftable(d) } }
+                    goods?.let { g -> com.restopos.feature.receipts.GiftPrintDialog(g, onPrint = { goods = null; vm.printGift(d, it) }) { goods = null } }
                 }
             }
             VBtn(
