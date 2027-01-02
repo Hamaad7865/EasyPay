@@ -1,7 +1,7 @@
 // shop-pages.test.cjs — a shop's back office, opened page by page the way its
 // owner would: each page is the real one (db/tests/page.cjs compiles it and
 // gives it this test's connection, as the tenant's role), on a shop that has
-// had a day's trade made the way a till makes it (through sync_push). No
+// had a day's trade made the way a till makes it (through the till API's push). No
 // account on dev is needed, so this is what stands in for signing in.
 // It says two things: every page in a shop's menu opens (its own queries run
 // on the real tables), and the figures an owner reads are the till's: a
@@ -34,6 +34,7 @@ const id = () => crypto.randomUUID();
     const tenant = async (name, code, type) => (await one(`select platform.create_tenant_of_type($1,$2,'Main',$3,'Owner',$4,'offline',$5) as r`, [admin, name, code, id(), type])).r;
 
     // a business with a till, and a day on it. Every price is Rs 115.00 with VAT in it.
+    const till = code(c, {}, '../till-transfers.ts');
     async function business(name, code, type) {
       const made = await tenant(name, code, type);
       const tid = made.tenant_id, store = made.store_id, owner = made.employee_id;
@@ -45,7 +46,7 @@ const id = () => crypto.randomUUID();
         try { return await fn(); } finally { await c.query('RESET ROLE'); }
       };
       const push = async (ops) => {
-        const out = await asApp(async () => (await c.query('select sync_push($1, $2::jsonb) as r', [owner, JSON.stringify(ops)])).rows[0].r);
+        const out = await asApp(() => till.push(c, tid, owner, ops));
         const bad = out.filter((o) => o.status !== 'applied');
         if (bad.length) throw new Error(name + ': the server refused ' + JSON.stringify(bad));
         return out;
@@ -319,7 +320,7 @@ const id = () => crypto.randomUUID();
       check('G3 the exchanged one is under Exchanged, with its refund', !p.error && !!row && row.includes('Exchanged SP1-R-GIFT'), p.error || row);
       p = await see(shop, href, { show: 'expired' });
       check('G3 and the one past its date under Expired, with nothing to cancel', !p.error && rowsOf(p.html).some((r) => r.includes('GRGXNE2345') && r.includes('Expired')) && !p.html.includes('name="reason"'), p.error);
-      await c.query(`select gift_receipt_void($1, $2, $3, 'slip lost')`, [shop.tid, shop.owner, lost]);
+      await code(c, { tenantId: shop.tid, employeeId: shop.owner, mode: 'retail' }, 'lib/gift-receipts.ts').voidGift(c, { tenant: shop.tid, employee: shop.owner }, lost, 'slip lost');
       p = await see(shop, href, { show: 'void' });
       row = rowsOf(p.html).find((r) => r.includes('GRHATHAT23'));
       check('G4 a cancelled one says so, why and by whom', !p.error && !!row && row.includes('Cancelled slip lost · Owner'), p.error || row);

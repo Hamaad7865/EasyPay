@@ -12,6 +12,7 @@ const fs = require('fs');
 const path = require('path');
 const { Client } = require('pg');
 const devguard = require('./require-dev.cjs');
+const { code } = require('./page.cjs');
 
 let failures = 0;
 function check(name, cond, extra) {
@@ -104,10 +105,12 @@ const IN_PART = ['stock_movements'];
     const solo = await business(alone, 'GL3');
     const adm = await business(viaAdmin, 'GL4');
 
+    // as the till API takes them: some kinds are done in TypeScript, the others by sync_push
+    const tillApi = code(c, { tenantId: tid, employeeId: null, mode: 'restaurant' }, '../till-transfers.ts');
     async function push(b, ops) {
       await c.query('SET LOCAL ROLE app_user');
       await c.query(`select set_config('app.tenant_id', $1, true)`, [b.t]);
-      try { return (await c.query('select sync_push($1, $2::jsonb) as r', [b.owner, JSON.stringify(ops)])).rows[0].r; }
+      try { return await tillApi.push(c, b.t, b.owner, ops); }
       finally {
         await c.query('RESET ROLE');
         await c.query(`select set_config('app.tenant_id', '', true)`);

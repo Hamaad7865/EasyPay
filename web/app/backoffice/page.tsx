@@ -1,3 +1,4 @@
+import { FLAGGED } from "@/lib/gift-receipts";
 import Link from "next/link";
 import type { PoolClient } from "pg";
 import { ArrowRight, ArrowUpRight, Boxes, CalendarClock, Check, ClipboardList, type LucideIcon, Percent, Plus, ReceiptText, ShoppingBag, Sparkles, Timer, UtensilsCrossed } from "lucide-react";
@@ -162,7 +163,7 @@ const NOW = `
          (select e.name from employees e where e.tenant_id = $1 and e.id = $2) as me,
          -- flagged = still open: no recorded reason yet, or a reason not resolved
          (select count(*)::int from receipts r
-           where r.deleted_at is null and r.tenant_id = $1 and r.needs_review
+           where r.deleted_at is null and r.tenant_id = $1 and ${FLAGGED}
              and ($3::uuid is null or r.store_id = $3::uuid)
              and (not exists (select 1 from receipt_reviews v
                                where v.tenant_id = r.tenant_id and v.receipt_id = r.id and v.deleted_at is null)

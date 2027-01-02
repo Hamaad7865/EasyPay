@@ -4,6 +4,7 @@ import { attachDatabasePool } from "@neon/functions";
 import { createRemoteJWKSet, jwtVerify } from "jose";
 import { deployed, newest, published, publishedWindows, releasesOf, stale, windowsFile, type Till, type WindowsTill } from "./till-release";
 import { otherStock, push, transfersOf } from "./till-transfers";
+import { pullGifts } from "./web/lib/gift-receipts";
 import type { Db } from "./web/lib/stock-between";
 import { redeemTillCode } from "./web/lib/till-codes";
 
@@ -662,7 +663,7 @@ app.post("/sync/push", async (c) => {
   }
   try {
     const ops = body.ops;
-    // sync_push does what a till sent; stock between branches is done by till-transfers.ts, in the same transaction
+    // sync_push does what a till sent; stock between branches and gift receipts are done by till-transfers.ts, in the same transaction
     const out = await asTenant<{ r: unknown }>(auth.tenantId, async (q) => [{ r: await push({ query: q }, auth.tenantId, auth.employeeId, ops) }]);
     await heard(c.req.raw, auth.deviceId, "push");
     return c.json(out[0].r);
@@ -690,9 +691,11 @@ app.get("/sync/pull", async (c) => {
   if (auth.storeId && auth.storeId.toLowerCase() !== storeId.toLowerCase()) return c.json({ error: "a till pulls its own store" }, 400);
   if (!Number.isInteger(cursor) || cursor < 0 || !Number.isInteger(limit)) return c.json({ error: "cursor and limit must be whole numbers" }, 400);
   try {
-    const out = await asTenant<{ r: unknown }>(auth.tenantId, (q) =>
-      q(`select sync_pull($1::uuid, $2::bigint, $3::int) as r`, [storeId, cursor, limit]).then((r) => r.rows),
-    );
+    // sync_pull gathers what changed; a shop's gift receipts are added to it (web/lib/gift-receipts.ts)
+    const out = await asTenant<{ r: unknown }>(auth.tenantId, async (q) => {
+      const r = await q(`select sync_pull($1::uuid, $2::bigint, $3::int) as r`, [storeId, cursor, limit]);
+      return [{ r: await pullGifts({ query: q }, (r.rows[0] as { r: Parameters<typeof pullGifts>[1] }).r, cursor, limit) }];
+    });
     await heard(c.req.raw, auth.deviceId, "pull");
     return c.json(out[0].r);
   } catch (err) {

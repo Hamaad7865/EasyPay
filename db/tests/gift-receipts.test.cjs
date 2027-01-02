@@ -1,6 +1,6 @@
 // gift-receipts.test.cjs — migration 0167: a shop's gift receipts, as a till
-// sends them (sync_push) and gets them back (sync_pull), and the back office
-// cancels them.
+// sends them (till-transfers.ts) and gets them back, and the back office cancels
+// them. The rules are web/lib/gift-receipts.ts.
 //   - a slip is kept with what is on it, for a sale that is there and no more
 //     of a line than was sold
 //   - up to its date whoever is at the till exchanges alone, past the
@@ -14,6 +14,7 @@
 const crypto = require('crypto');
 const { Client } = require('pg');
 const devguard = require('./require-dev.cjs');
+const { code } = require('./page.cjs');
 
 let failures = 0;
 function check(name, cond, extra) {
@@ -41,7 +42,13 @@ const lineId = () => `00000000-0000-4000-8000-${String(++made).padStart(12, '0')
       await c.query(`select set_config('app.tenant_id', $1, true)`, [tid]);
       try { return await fn(); } finally { await c.query('RESET ROLE'); }
     }
-    const push = (ops, as = owner) => asApp(async () => (await c.query('select sync_push($1, $2::jsonb) as r', [as, JSON.stringify(ops)])).rows[0].r);
+    const who = { tenant: tid, employee: owner };
+    const ctx = { tenantId: tid, employeeId: owner, mode: 'retail' };
+    const till = code(c, ctx, '../till-transfers.ts'), gifts = code(c, ctx, 'lib/gift-receipts.ts');
+    const push = (ops, as = owner) => asApp(() => till.push(c, tid, as, ops));
+    const pull = (cursor, limit) => asApp(async () => gifts.pullGifts(c, (await c.query('select sync_pull($1, $2, $3) as r', [store, cursor, limit])).rows[0].r, cursor, limit));
+    // the back office cancels one: what was refused, or null
+    const cancel = (g, reason) => asApp(() => gifts.voidGift(c, who, g, reason).then(() => null, (e) => e.message));
     const tag = (o) => o.status + (o.code ? ':' + o.code : '') + (o.replayed ? ':replayed' : '');
     const tags = (out) => out.map(tag).join(' ');
 
@@ -116,8 +123,15 @@ const lineId = () => `00000000-0000-4000-8000-${String(++made).padStart(12, '0')
       check('T1 a receipt that is not there is refused', (await said(print(id())[1])) === 'rejected:bad-receipt');
       check('T1 a date years away is refused', (await said(print(s.rc, { valid_to: day(900) })[1])) === 'rejected:bad-payload');
       check('T1 a number already given is refused', (await said(print(s.rc, { code: row.code })[1])) === 'rejected:conflict');
-      const pulled = await asApp(async () => (await c.query('select sync_pull($1, 0, 500) as r', [store])).rows[0].r);
+      const pulled = await pull(0, 500);
       check('T1 the pull sends the slips to the tills', (pulled.changes.gift_receipts || []).some((x) => x.id === g && x.code === row.code && x.lines.length === 1));
+      // a page of one row at a time reaches every slip, and then there is no more
+      const seen = new Set();
+      let cursor = 0, more = true, turns = 0;
+      while (more && turns++ < 400) { const p = await pull(cursor, 1); p.changes.gift_receipts.forEach((x) => seen.add(x.id)); if (p.has_more && p.next_cursor <= cursor) break; cursor = p.next_cursor; more = p.has_more; }
+      check('T1 pulled a row at a time, every slip comes and the pull ends', !more && seen.has(g) && seen.has(g2), turns + ' pulls');
+      const again = { ...o1 };
+      check('T1 sent twice, it is kept once', (await push([again]))[0].replayed === true);
     }
 
     // ---- T2 exchanged, past the ordinary window ----
@@ -131,6 +145,12 @@ const lineId = () => `00000000-0000-4000-8000-${String(++made).padStart(12, '0')
       const out = await push([o2], owner);
       const row = await slip(g);
       check('T2 nine days old with a 7-day window, Cara alone, the slip still good: taken, nothing flagged', tag(out[0]) === 'applied' && (await reviews(rf)) === '', tag(out[0]) + ' ' + (await reviews(rf)));
+      const kept = async () => (await one(`select data->'returnDays' as d from pos_settings where tenant_id = $1`, [tid])).d;
+      check('T2 and the shop\'s own days to return are as they were', (await kept()) === 7 && (await one('select needs_review from receipts where id = $1', [rf])).needs_review === false, String(await kept()));
+      const plainOld = await saleOf(59000, undefined, 9);
+      const [rfo, oo] = refundOp(plainOld.rc, [{ ticket_line_id: plainOld.l, qty: 1000 }], [{ payment_type_id: exch, amount: 59000 }], {}, cara);
+      await push([oo], owner);
+      check('T2 with no slip, past the ordinary window, Cara alone is still flagged', (await reviews(rfo)) === 'refund-unapproved', await reviews(rfo));
       check('T2 the slip is used up, by that exchange', row.status === 'used' && row.refund_id === rf && row.used_at !== null && row.lines[0].back === 1000, JSON.stringify(row));
     }
 
@@ -200,11 +220,11 @@ const lineId = () => `00000000-0000-4000-8000-${String(++made).padStart(12, '0')
       const s = await saleOf(59000);
       const [g, o1] = print(s.rc);
       await push([o1]);
-      check('T5 cancelled with no reason: refused', /bad-payload/.test((await tryApp(`select gift_receipt_void($1, $2, $3, ' ')`, [tid, owner, g])) || ''));
-      check('T5 cancelled with a reason: done', (await tryApp(`select gift_receipt_void($1, $2, $3, 'printed twice')`, [tid, owner, g])) === null);
+      check('T5 cancelled with no reason: refused', /bad-payload/.test((await cancel(g, ' ')) || ''));
+      check('T5 cancelled with a reason: done', (await cancel(g, 'printed twice')) === null);
       const row = await slip(g);
       check('T5 it says who, when and why', row.status === 'void' && row.void_reason === 'printed twice' && row.voided_by === owner && row.voided_at !== null);
-      check('T5 cancelled twice: refused', /gift-closed/.test((await tryApp(`select gift_receipt_void($1, $2, $3, 'again')`, [tid, owner, g])) || ''));
+      check('T5 cancelled twice: refused', /gift-closed/.test((await cancel(g, 'again')) || ''));
       const [rf, o2] = swap(s, g);
       const out = await push([o2]);
       check('T5 taken all the same by a till that had not heard: stored, flagged as cancelled', tag(out[0]) === 'applied' && out[0].data.needs_review === true && (await reviews(rf)) === 'gift-receipt-refused' && (await detail(rf, 'gift-receipt-refused')).why === 'void' && (await slip(g)).status === 'void', tag(out[0]) + ' ' + (await reviews(rf)));
@@ -216,7 +236,7 @@ const lineId = () => `00000000-0000-4000-8000-${String(++made).padStart(12, '0')
       const s3 = await saleOf(59000, undefined, 9);
       const [g3, o4] = print(s3.rc);
       await push([o4]);
-      await tryApp(`select gift_receipt_void($1, $2, $3, 'lost')`, [tid, owner, g3]);
+      await cancel(g3, 'lost');
       check('T5 a cancelled slip lets nobody past the ordinary window', tag((await push([swap(s3, g3)[1]], cara))[0]) === 'rejected:forbidden');
       // a slip of one sale shown for another
       const s4 = await saleOf(59000), s5 = await saleOf(59000);

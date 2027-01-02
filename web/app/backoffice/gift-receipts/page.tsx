@@ -1,3 +1,4 @@
+import { voidGift } from "@/lib/gift-receipts";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Gift } from "lucide-react";
@@ -44,7 +45,7 @@ type Row = {
   voided_by: string | null;
 };
 
-async function voidGift(f: FormData) {
+async function cancelGift(f: FormData) {
   "use server";
   await act("settings.device", PATH, async (c, ctx) => {
     if (ctx.mode !== "retail") throw new Refused("Gift receipts are a shop's.");
@@ -52,7 +53,7 @@ async function voidGift(f: FormData) {
     const reason = text(f, "reason", 200);
     if (reason.length < 3) throw new Refused("Say why the gift receipt is cancelled.");
     try {
-      await c.query(`select gift_receipt_void($1, $2, $3, $4)`, [ctx.tenantId, ctx.employeeId, id, reason]);
+      await voidGift(c, { tenant: ctx.tenantId, employee: ctx.employeeId }, id, reason);
     } catch (e) {
       const m = e instanceof Error ? e.message : "";
       if (m.includes("gift-closed")) throw new Refused("That gift receipt was already exchanged or cancelled.");
@@ -282,7 +283,7 @@ export default async function GiftReceiptsPage({ searchParams }: { searchParams:
                           {what === "Can be exchanged" && (
                             <details>
                               <summary className="muted" style={{ cursor: "pointer", fontSize: 12.5 }}>Cancel</summary>
-                              <form action={voidGift} className="inline" style={{ marginTop: 6 }}>
+                              <form action={cancelGift} className="inline" style={{ marginTop: 6 }}>
                                 <input type="hidden" name="id" value={r.id} />
                                 <input name="reason" placeholder="Why it is cancelled" aria-label="Why it is cancelled" required minLength={3} />
                                 <Submit className="btn-quiet btn-sm">Cancel it</Submit>
