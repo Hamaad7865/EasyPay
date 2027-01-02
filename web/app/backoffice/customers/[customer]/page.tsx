@@ -12,6 +12,7 @@ import { Stat } from "../../reports/parts";
 import { ReceiptCard, type ReceiptHead, receiptParts } from "../../receipt-card";
 import { Submit } from "../../busy";
 import { whoOwes } from "@/lib/owed";
+import { type HeldNote, notesOf } from "@/lib/credit-notes";
 import { SettlePanel } from "../../accounts/settle";
 import { settleData } from "../../accounts/settle-data";
 import { newInvoice } from "../../invoices/actions";
@@ -49,7 +50,7 @@ export default async function CustomerHistory({ params, searchParams }: { params
     const who = (
       await c.query(`select name, phone, email, note, card, points, deleted_at is not null as removed from customers where tenant_id = $1 and id = $2`, [ctx.tenantId, customer])
     ).rows[0] as Who | undefined;
-    if (!who || !ok) return { l, ok, s, who, sums: null, most: [], heads: [] as Head[], parts: null, stores: 1, has: null, inv: NO_INVOICES, pay: await settleData(c, ctx, null) };
+    if (!who || !ok) return { l, ok, s, who, sums: null, most: [], heads: [] as Head[], parts: null, stores: 1, has: null, notes: [] as HeldNote[], inv: NO_INVOICES, pay: await settleData(c, ctx, null) };
     const sums = (
       await c.query(
         `select count(distinct r.ticket_id) filter (where r.type = 'sale')::int as visits, count(*)::int as receipts,
@@ -92,12 +93,12 @@ export default async function CustomerHistory({ params, searchParams }: { params
       ? ((
           await c.query(
             `select exists (select 1 from account_bills where tenant_id = $1 and customer_id = $2 and deleted_at is null) as account,
-                    exists (select 1 from deposits where tenant_id = $1 and customer_id = $2 and deleted_at is null) as deposits,
-                    exists (select 1 from credit_notes where tenant_id = $1 and customer_id = $2) as notes`,
+                    exists (select 1 from deposits where tenant_id = $1 and customer_id = $2 and deleted_at is null) as deposits`,
             [ctx.tenantId, customer],
           )
-        ).rows[0] as { account: boolean; deposits: boolean; notes: boolean })
+        ).rows[0] as { account: boolean; deposits: boolean })
       : null;
+    const notes = shop ? await notesOf(c, ctx.tenantId, l.tz, customer) : [];
     const [list, bills, may, all] = await Promise.all([
       c.query(
         `select i.id, i.number, i.issued_on::text as issued_on, i.total::bigint as total, i.paid::bigint as paid,
@@ -116,7 +117,7 @@ export default async function CustomerHistory({ params, searchParams }: { params
       may: may.rows[0].ok as boolean,
       store: workingBranch(all, await pickedOf(all))?.id ?? null,
     };
-    return { l, ok, s, who, sums, most, heads, parts: await receiptParts(c, ctx.tenantId, heads.map((h) => h.id)), stores, has, inv, pay: await settleData(c, ctx, (await whoOwes(c, ctx.tenantId, s.accountDays, customer))[0] ?? null) };
+    return { l, ok, s, who, sums, most, heads, parts: await receiptParts(c, ctx.tenantId, heads.map((h) => h.id)), stores, has, notes, inv, pay: await settleData(c, ctx, (await whoOwes(c, ctx.tenantId, s.accountDays, customer))[0] ?? null) };
   });
   if (!d.who) notFound();
   const who = d.who;
@@ -140,12 +141,12 @@ export default async function CustomerHistory({ params, searchParams }: { params
       ))}
       {d.has?.account && <Link href={`/backoffice/accounts/${customer}`} className="btn-quiet">Account</Link>}
       {d.has?.deposits && <Link href={`/backoffice/deposits?show=all&q=${find}`} className="btn-quiet">Deposits</Link>}
-      {d.has?.notes && <Link href={`/backoffice/credit-notes?q=${encodeURIComponent(who.name)}`} className="btn-quiet">Credit notes</Link>}
       {d.pay.docs.length > 0 && <SettlePanel key={pid} customer={customer} name={who.name} from="customer" payment={pid} docs={d.pay.docs} types={d.pay.types} decimals={d.s.decimals} />}
     </PageHead>
   );
   if (!d.ok) return <div>{head}<Empty icon={Contact} title="Not for this login">A customer's visits and receipts are shown to those allowed to see reports.</Empty></div>;
   const sums = d.sums!;
+  const at = clock(d.l.tz);
   // their invoices, and what they owe in all: invoices and bills on account together
   const iv = d.inv;
   const invOwed = iv.list.reduce((a, i) => a + i.total - i.paid, 0);
@@ -197,10 +198,31 @@ export default async function CustomerHistory({ params, searchParams }: { params
       )}
     </Card>
   ) : null;
-  if (sums.receipts === 0) return <div>{head}<Flash sp={sp} />{invoices}<Empty icon={Contact} title="Nothing bought yet">Once a cashier puts {who.name} on a {shop ? "sale" : "order"} and it is paid, it shows here.</Empty></div>;
+  const credit = d.notes.reduce((a, n) => a + (n.spendable ? n.balance : 0), 0);
+  const openNotes = d.notes.filter((n) => n.spendable).length;
+  const creditNotes = d.notes.length > 0 ? (
+    <Card title="Credit notes" lede={credit > 0 ? `${m(credit)} to spend on ${openNotes} ${openNotes === 1 ? "note" : "notes"}. The till offers it when they are on a sale.` : "Nothing left to spend"} flush>
+      <div className="table-scroll">
+        <table>
+          <thead><tr><th>Number</th><th>Issued</th><th>State</th><th className="num">Value</th><th className="num">Left</th></tr></thead>
+          <tbody>
+            {d.notes.map((n) => (
+              <tr key={n.id}>
+                <td className="strong"><Link href={`/backoffice/credit-notes/${n.id}`}>{n.number}</Link></td>
+                <td>{at(n.created_at)}</td>
+                <td>{n.spendable ? (n.valid_to ? `Can be spent until ${fmtDay(n.valid_to)}` : "Can be spent, does not end") : n.status === "void" ? "Cancelled" : n.status === "used" || n.balance === 0 ? "Used up" : `Expired on ${fmtDay(n.valid_to!)}`}</td>
+                <td className="num">{m(n.amount)}</td>
+                <td className="num strong">{n.spendable ? m(n.balance) : <span className="muted">None</span>}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </Card>
+  ) : null;
+  if (sums.receipts === 0) return <div>{head}<Flash sp={sp} />{creditNotes}{invoices}<Empty icon={Contact} title="Nothing bought yet">Once a cashier puts {who.name} on a {shop ? "sale" : "order"} and it is paid, it shows here.</Empty></div>;
   const spent = Number(sums.spent);
   const loyal = d.s.loyalty === "on" || Number(who.points) !== 0;
-  const at = clock(d.l.tz);
   // what each receipt did to the points: a sale earns and uses, a refund takes back and gives back
   const points = (h: Head) => {
     const e = Number(h.points_earned), u = Number(h.points_used);
@@ -220,6 +242,7 @@ export default async function CustomerHistory({ params, searchParams }: { params
         <Stat label={shop ? "Average per sale" : "Average per visit"} value={sums.visits ? m(Math.round(spent / sums.visits)) : "None"} />
         <Stat label={shop ? "Last sale" : "Last visit"} value={sums.last ? fmtDay(sums.last) : "None"} />
       </div>
+      {creditNotes}
       {invoices}
       {d.most.length > 0 && (
         <Card title="Buys most" lede="What they took home most, what came back taken off" flush>

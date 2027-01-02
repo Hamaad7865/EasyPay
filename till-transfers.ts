@@ -1,7 +1,9 @@
 import { askForStock, cancelTransfer, closeRequest, type Db, may, receiveTransfer, Refusal, sendTransfer, type Who } from "./web/lib/stock-between";
+import { nameNote } from "./web/lib/credit-notes";
 import { givesMoney, printGift, settleGifts, showGift, tookGift, withWindowOpen } from "./web/lib/gift-receipts";
 
-// What a till sends whose rules are in TypeScript: stock between branches, and a shop's gift receipts (at the end).
+// What a till sends whose rules are in TypeScript: stock between branches, a shop's gift receipts (at the end),
+// and the name on a credit note.
 //
 // Stock between branches, from a till: what it sends (transfer.send, transfer.receive, transfer.cancel, transfer.ask
 // and transfer.ask_close, in POST /sync/push) and what it reads (GET /stock/branches, GET /transfers). The rules are the
@@ -103,16 +105,24 @@ const DOES: Record<string, (c: Db, who: Who, p: Json) => Promise<Json>> = {
       validTo: dayIn(p.valid_to) ?? refuse("bad-payload"), printedAt: timeIn(p.printed_at),
       lines: p.lines === undefined || p.lines === null ? null : rowsIn(p.lines).map((x) => ({ line: needed(x.ticket_line_id), qty: qtyIn(x.qty) ?? 0 })),
     }),
+  // a credit note that names nobody is given its customer's name. It changes nothing of what the note is worth, so no
+  // right is asked; taking a name off one, or changing it, is the back office's.
+  "note.name": async (c, who, p) => {
+    const id = needed(p.id), customer = needed(p.customer_id);
+    await nameNote(c, who, id, customer);
+    return { id };
+  },
 };
 const isOurs = (op: unknown): op is Json => Object.hasOwn(DOES, String(object(op).type));
 // of these, what was rung up while the business was being set up, as sync_push has its own list (fixtures/go-live/rung-up.json)
-export const RUNG_UP = new Set(["gift.print"]);
+export const RUNG_UP = new Set(["gift.print", "note.name"]);
 
 // The refusals a till has words for. Anything else it is told as "error".
 const KNOWN = new Set([
   "bad-payload", "bad-employee", "forbidden", "unknown-store", "same-branch", "other-branch", "no-lines", "bad-quantity", "not-enough-stock",
   "unknown-item", "unknown-line", "not-counted", "pick-variant", "unknown-transfer", "not-on-its-way", "unknown-request", "request-closed", "request-other-branch",
   "bad-device", "bad-receipt", "bad-line", "refund-policy",
+  "bad-note", "note-named", "bad-customer",
 ]);
 
 // Who did it and who approved it, as sync_push takes a till's word for both: only from a login that may set up tills,

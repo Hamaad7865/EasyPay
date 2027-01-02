@@ -358,17 +358,33 @@ const id = () => crypto.randomUUID();
       const y = await shop.sale([{ item_id: scarf }], 11500);
       const rl = await one(`select id from receipt_lines where receipt_id = $1 and ticket_line_id = $2`, [y.rc, y.ids[0]]);
       const noteNo = 'SP1-T1-CN000001', noteId = id();
+      // twenty days from now: inside the thirty of "ending soon"
+      const last = new Date(Date.now() + 20 * 86400000).toISOString().slice(0, 10), ends = new Date(last + 'T00:00:00Z').toLocaleDateString('en-GB', { timeZone: 'UTC', day: '2-digit', month: 'short', year: 'numeric' });
       await shop.push([op('refund.create', { id: id(), refund_of: y.rc, store_id: shop.store, device_id: shop.dev, number: 'SP1-T1-R000001', device_seq: 901, device_time: shop.at(20),
         reason: 'exchange', lines: [{ receipt_line_id: rl.id, qty: 1000 }],
         payments: [{ payment_type_id: exch, amount: 5000 }, { payment_type_id: noteType, amount: 6500, reference: noteNo }],
-        credit_note: { id: noteId, number: noteNo, amount: 6500, valid_to: '2027-04-14', customer_id: priya } })]);
+        credit_note: { id: noteId, number: noteNo, amount: 6500, valid_to: last, customer_id: priya } })]);
       await shop.sale([{ item_id: mug, unit_price: 5000, list_price: 11500, price_kind: 'discount', price_label: 'Rs 65.00 off', approved_by: shop.owner }], 5000,
         { payments: [{ payment_type_id: exch, amount: 5000, reference: 'SP1-T1-R000001' }] });
       // Rs 40.00 of the note spent on a hat, cash for the rest
       await shop.sale([{ item_id: hat }], 11500, { payments: [{ payment_type_id: noteType, amount: 4000, reference: noteNo }, { payment_type_id: shop.cash, amount: 7500 }] });
-      p = await see(shop, '/backoffice/credit-notes', {});
+      p = await see(shop, '/backoffice/credit-notes', { show: 'open' });
       const noteRow = rowsOf(p.html).find((r) => r.includes(noteNo));
-      check('Y2 Credit notes lists the open note: its amount, what is left, the customer, the sale it was spent on', !p.error && !!noteRow && noteRow.includes('| Rs 65.00 | Rs 25.00 |') && noteRow.includes('Priya') && noteRow.includes('1 sale') && noteRow.includes('Valid to 2027-04-14') && p.says.includes('Rs 25.00 on 1 open note'), p.error || noteRow || p.says.slice(0, 300));
+      check('Y2 Credit notes lists the open note: its amount, what is left, the customer, the sale it was spent on', !p.error && !!noteRow && noteRow.includes('| Rs 65.00 | Rs 25.00 |') && noteRow.includes('Priya') && noteRow.includes('1 sale') && noteRow.includes(`Valid to ${ends}`), p.error || noteRow || p.says.slice(0, 300));
+      // ---- the credit by customer, and the note opened ----
+      p = await see(shop, '/backoffice/credit-notes', {});
+      check('V1 Credit notes opens on what each customer has to spend, with the totals above', !p.error && rowsOf(p.html).some((r) => r.startsWith('Priya') && r.endsWith(`| 1 | ${ends} | Rs 25.00 | Rs 25.00`))
+        && stats(p.html).join(' | ') === 'Credit to spend: Rs 25.00 | Customers with credit: 1 | On notes with no name: Rs 0.00 | Ends within 30 days: Rs 25.00', p.error || rowsOf(p.html).join(' // ') + ' ' + stats(p.html).join(' | '));
+      p = await see(shop, '/backoffice/credit-notes', { show: 'soon' });
+      check('V1 and the note is among those ending soon', !p.error && rowsOf(p.html).some((r) => r.includes(noteNo)), p.error);
+      const noteAt = (n, sp = {}) => see(shop, '/backoffice/credit-notes/' + n, sp, { params: { note: n }, file: 'backoffice/credit-notes/[note]' });
+      p = await noteAt(noteId);
+      check('V2 a note opened says where it came from and each sale it paid for', !p.error && p.says.includes('Spent on SP1-') && p.says.includes('a sale of Rs 115.00') && p.says.includes('-Rs 40.00') && p.says.includes('exchange of SP1-') && stats(p.html)[0] === 'Left to spend: Rs 25.00' && p.html.includes('name="valid_to"') && p.html.includes('name="reason"'), p.error || p.says.slice(0, 600));
+      p = await see(shop, '/backoffice/customers/' + priya, {}, { params: { customer: priya }, file: 'backoffice/customers/[customer]' });
+      check('V3 her own page says what she has to spend, and on which note', !p.error && p.says.includes('Rs 25.00 to spend on 1 note') && p.html.includes('/backoffice/credit-notes/' + noteId), p.error || p.says.slice(0, 400));
+      p = await see(shop, '/backoffice/customers', {});
+      check('V3 and Customers has it in a column of its own', !p.error && rowsOf(p.html).some((r) => r.includes('Priya') && r.includes('Rs 25.00')), p.error || rowsOf(p.html).find((r) => r.includes('Priya')));
+      check('V4 a note that is not there is no page', (await noteAt(id())).error === 'not found');
       p = await see(shop, '/backoffice/receipts', {});
       check('Y3 Receipts names the note on the sale that spent it and on the refund that issued it', !p.error && (p.says.match(new RegExp('Credit note ' + noteNo, 'g')) || []).length >= 2 && !p.says.includes('is not covered'), p.error || (p.says.match(/Credit note[^|]{0,60}/g) || []).join(' / '));
       p = await see(shop, '/backoffice/reports/day-close', range);
@@ -397,7 +413,9 @@ const id = () => crypto.randomUUID();
       p = await see(shop, '/backoffice/credit-notes', { show: 'closed' });
       const voidRow = rowsOf(p.html).find((r) => r.includes('SP1-T1-CN000002'));
       check('Y6 a cancelled note says so, with its reason', !p.error && !!voidRow && voidRow.includes('Cancelled: slip lost, a new one written') && voidRow.includes('Does not expire') === false, p.error || voidRow);
-      p = await see(shop, '/backoffice/credit-notes', { q: 'Priya' });
+      p = await noteAt(note2);
+      check('V5 opened, a cancelled note says why and by whom, and has nothing to change', !p.error && p.says.includes('slip lost, a new one written') && stats(p.html)[2] === 'State: Cancelled' && !p.html.includes('name="reason"') && !p.html.includes('name="who"'), p.error || stats(p.html).join(' | '));
+      p = await see(shop, '/backoffice/credit-notes', { show: 'open', q: 'Priya' });
       check('Y7 the list is searched by customer', !p.error && p.says.includes('No open credit notes') === true || (rowsOf(p.html).every((r) => !r.includes('CN000002'))), p.error);
     }
 
@@ -449,7 +467,7 @@ const id = () => crypto.randomUUID();
         lines: [{ id: id(), item_id: mug, name: 'Mug', qty: 1000, unit_price: 11500 }], payment: { id: id(), payment_type_id: shop.cash, amount: 3000 } })]);
       await shop.push([op('deposit.cancel', { deposit_id: d2, device_id: shop.dev, device_time: shop.at(24), reason: 'changed her mind', outcome: 'credit',
         credit_note: { id: note, number: n2 + '-CN', amount: 3000 } })]);
-      p = await see(shop, '/backoffice/credit-notes', {});
+      p = await see(shop, '/backoffice/credit-notes', { show: 'open' });
       const nRow = rowsOf(p.html).find((r) => r.includes(n2 + '-CN'));
       check('D6 Credit notes lists the note of the cancelled deposit, naming the deposit', !p.error && !!nRow && nRow.includes(n2) && nRow.includes('a cancelled deposit') && nRow.includes('Rs 30.00'), p.error || nRow);
       p = await see(shop, '/backoffice/deposits', { show: 'all', q: n2 });
@@ -495,7 +513,7 @@ const id = () => crypto.randomUUID();
       p = await see(shop, '/backoffice/customers', {});
       const pRow = rowsOf(p.html).find((r) => r.includes('| Priya |'));
       const rRow = rowsOf(p.html).find((r) => r.includes('| Ravi |'));
-      check('A3 Customers says what each owes on account', !p.error && !!pRow && pRow.endsWith('| Rs 65.00') && !!rRow && rRow.endsWith('| Rs 200.00'), p.error || pRow + ' / ' + rRow);
+      check('A3 Customers says what each owes on account', !p.error && !!pRow && pRow.endsWith('| Rs 65.00 | Rs 30.00') && !!rRow && rRow.endsWith('| Rs 200.00 | None'), p.error || pRow + ' / ' + rRow);
       p = await see(shop, '/backoffice/customers', { seen: 'owes' });
       check('A3 and finds who owes money', !p.error && rowsOf(p.html).some((r) => r.includes('| Priya |')) && rowsOf(p.html).some((r) => r.includes('| Ravi |')) && !rowsOf(p.html).some((r) => r.includes('| Nadia |')), p.error);
       p = await see(shop, '/backoffice/accounts', {});
@@ -554,7 +572,7 @@ const id = () => crypto.randomUUID();
       p = await see(shop, '/backoffice/accounts', { tab: 'exceptions' });
       check('A12 Exceptions: his bill is paid over by Rs 50.00, and the payment is to check', !p.error && rowsOf(p.html).some((r) => r.startsWith(ra.number) && r.endsWith('| Rs 50.00')) && p.says.includes('Paid more than it owed'), p.error || rowsOf(p.html).join(' // '));
       p = await see(shop, '/backoffice/customers', {});
-      check('A12 Customers says Rs 50.00 paid over', !p.error && (rowsOf(p.html).find((r) => r.includes('| Ravi |')) || '').endsWith('| Rs 50.00 paid over'), p.error);
+      check('A12 Customers says Rs 50.00 paid over', !p.error && (rowsOf(p.html).find((r) => r.includes('| Ravi |')) || '').endsWith('| Rs 50.00 paid over | None'), p.error);
       p = await see(shop, '/backoffice/accounts/' + ravi + '/statement', {}, { params: { customer: ravi }, file: 'backoffice/accounts/[customer]/statement' });
       check('A12 his statement shows it in brackets, and says why', !p.error && rowsOf(p.html).some((r) => r.endsWith('| (Rs 50.00)')) && p.says.includes('a figure in brackets was paid over'), p.error || p.says.slice(0, 400));
     }

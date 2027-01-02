@@ -79,6 +79,51 @@ class GiftReceiptTest {
         }
     }
 }
+class CreditNotesTest {
+    private fun Hand.printed(paper: Paper, words: String) { repeat(60) { if (words in paper.words()) return; wait(120) }; lost("\"$words\" was not printed: ${paper.words()}") }
+
+    // Anjali has two notes and an expired one, Ravi one, and one names nobody: who has what, a slip again, a name put on, and a sale paid by two notes
+    @Test fun credit() { val paper = Paper(); val till = Walk.till("credit", false, paper)
+        val db = Injector.main!!.get<com.restopos.core.database.TillDatabase>()
+        val s = Injector.main!!.get<com.restopos.core.sync.SessionStore>()
+        fun <T> db(work: suspend () -> T): T = kotlinx.coroutines.runBlocking { work() }
+        fun day(n: Long) = java.time.LocalDate.now().plusDays(n).toString()
+        db {
+            val tenant = s.tenantId()!!; val store = s.storeId()!!; val device = s.deviceId()!!
+            db.customers().upsert(listOf(com.restopos.core.database.CustomerEntity("c-anjali", tenant, "Anjali Devi", "5777 1234"), com.restopos.core.database.CustomerEntity("c-ravi", tenant, "Ravi Teeluck", "5912 0000")))
+            fun note(id: String, no: String, amount: Long, left: Long, who: String?, ends: String?, status: String = "open") =
+                com.restopos.core.database.CreditNoteEntity(id, tenant, store, device, "DM-T1-CN$no", amount, left, "", who, ends, status)
+            db.notes().upsert(listOf(
+                note("n1", "000101", 20000, 15000, "c-anjali", day(12)), note("n2", "000102", 50000, 50000, "c-anjali", null), note("n3", "000103", 9000, 9000, "c-anjali", day(-3)),
+                note("n4", "000104", 30000, 30000, "c-ravi", day(90)), note("n5", "000105", 12500, 12500, null, null),
+            ))
+        }
+        Hand.at(till, "credit-notes", 1280, 760) {
+            fun more(rung: Boolean = false) { val at = place("Sale"); click(if (rung) 1199f else 1243f, at.y); wait(500) }
+            openTheDay(); more(); shot("more"); tap("Credit notes"); until("2 customers have Rs 950.00"); shot("list")
+            assertFalse("a note that names nobody is listed: " + all(), has("CN000105") || has("125.00"))
+            tap("Ending within 30 days"); until("1 customer has Rs 650.00"); tap("Ending within 30 days")
+            tap("Anjali Devi · 5777 1234"); until("To spend"); shot("customer")
+            assertTrue(all().toString(), has("12 days left") && has("left of Rs 200.00") && has("Rs 90.00 expired"))
+            tap("Print what they have"); printed(paper, "TO SPEND"); printed(paper, "650.00")
+            tap("Print again", first = true); printed(paper, "LEFT ON IT"); printed(paper, "Printed again"); wait(500)
+            // the slip with no name: by its number, then it is Ravi's
+            scan("DM-T1-CN000105"); until("No customer's name on it"); shot("nameless")
+            tap("Put a customer's name on it"); wait(500); tap("Ravi Teeluck", part = true); until("is in Ravi Teeluck's name"); until("Rs 425.00"); shot("named")
+            assertEquals(1, db { db.notes().waitingName("n5") }); assertEquals("c-ravi", db { db.notes().note("n5") }?.customer_id)
+            // a sale of Rs 590 for Anjali: both her notes, the one that ends first before the other
+            tap("Anjali Devi · 5777 1234"); tap("Put Anjali Devi on the sale"); until("Rs 650.00 credit"); tap("Cotton scarf, Red"); wait(400); shot("sale")
+            tap("Pay"); until("Anjali Devi has Rs 650.00 on 2 notes"); wait(400); shot("pay")
+            tap("Credit note"); wait(400); shot("notes"); tap("Use them all", part = true); wait(600); shot("used")
+            repeat(60) { if (com.restopos.core.ui.Toaster.text.value != null) wait(150) }; wait(600) // what it said of the two notes lies over the button, and takes a moment to fade
+            tap("Record · paid by credit note"); until("Payment complete"); wait(600); shot("done")
+            assertEquals(listOf(0L to "used", 6000L to "open"), db { listOf("n1", "n2").map { db.notes().note(it)!!.let { n -> n.balance to n.status } } })
+            tap("Next sale"); wait(500)
+            // used from the screen, on a sale that is rung up already
+            tap("Ceramic mug, Blue"); more(rung = true); tap("Credit notes"); tap("Ravi Teeluck · 5912 0000"); wait(400); tap("Use on the sale", first = true); until("Ravi Teeluck has Rs 125.00"); until("Charge Rs 20.00"); shot("from-the-screen")
+        }
+    }
+}
 class RestaurantOrderTest {
     @Test fun order() { val paper = Paper(); Hand.at(Walk.till("rest", true, paper), "restaurant") {
         openTheDay(); tap("2"); tap("3"); wait(500); shot("order")
