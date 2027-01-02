@@ -3,15 +3,17 @@ package com.restopos.feature.today
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -22,19 +24,24 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.restopos.core.common.Money
 import com.restopos.core.data.Approvals
+import com.restopos.core.data.DocLines
+import com.restopos.core.data.PosSettings
+import com.restopos.core.data.OrderInfo
 import com.restopos.core.data.ServiceRepository
 import com.restopos.core.data.StaffSession
+import com.restopos.core.data.TodayFigures
+import com.restopos.core.database.ReceiptEntity
 import com.restopos.core.database.TillDatabase
 import com.restopos.core.sync.SessionStore
-import com.restopos.core.ui.Gap
+import com.restopos.core.ui.Chip
 import com.restopos.core.ui.L
 import com.restopos.core.ui.ScreenHead
 import com.restopos.core.ui.T
@@ -44,41 +51,46 @@ import com.restopos.core.ui.VI
 import com.restopos.core.ui.panel
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.stateIn
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.time.format.TextStyle
 import java.util.Locale
 import javax.inject.Inject
 
-data class Share(val label: String, val amount: Long, val pct: Int)
-
 data class TodayUi(
     val loaded: Boolean = false,
-    val sales: Long = 0,
-    val versus: String = "", // against the same day last week, when this till has that day
-    val up: Boolean = true,
-    val covers: Int = 0,
-    val checks: Int = 0,
-    val openDue: Long = 0,
-    val openCount: Int = 0,
-    val hours: List<Pair<Int, Long>> = emptyList(),
-    val mix: List<Share> = emptyList(),
-    val channels: List<Share> = emptyList(),
-    val top: List<Pair<String, Long>> = emptyList(),
-    // a shop: no covers and no channels; what came back today instead
-    val retail: Boolean = false,
+    val net: Long = 0,
+    val gross: Long = 0,
     val refunded: Long = 0,
     val refunds: Int = 0,
+    val checks: Int = 0,
+    val lastSale: String? = null, // when the latest sale was rung up: "14:05"
+    // what the same weekday had come to by this time a week ago; 0 when this till has nothing of it
+    val before: Long = 0,
+    val weekday: String = "",
+    val covers: Int = 0,
+    val openDue: Long = 0,
+    val openCount: Int = 0,
+    val hours: List<TodayFigures.Hour> = emptyList(),
+    val paid: List<TodayFigures.Share> = emptyList(),
+    val channels: List<TodayFigures.Share> = emptyList(),
+    val top: List<Pair<String, Long>> = emptyList(), // quantities in thousandths
+    // a shop: no covers and no channels
+    val retail: Boolean = false,
 )
 
 // Today's sales on this till, worked out from its own receipts: nothing here
@@ -98,159 +110,209 @@ class TodayViewModel @Inject constructor(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), staff.can("shift.view_report"))
     fun unlock() = approvals.ask("shift.view_report", "see today's sales") { shown.value = true }
 
+    // Every minute: the hours move on, and at midnight the day does, with nobody touching the till.
+    private val clock = flow { while (true) { emit(Unit); delay(60_000 - System.currentTimeMillis() % 60_000) } }
+
     val ui: StateFlow<TodayUi> = flow { emit(session.deviceId() to session.storeId()) }.flatMapLatest { (device, store) ->
         if (device == null || store == null) flowOf(TodayUi(loaded = true))
-        else {
-            val zone = ZoneId.systemDefault()
-            val start = LocalDate.now().atStartOfDay(zone).toInstant().toEpochMilli()
-            combine(db.service().receiptsSince(device, start - 7 * 24 * 3_600_000L), service.orders(store)) { receipts, orders -> receipts to orders }.mapLatest { (all, orders) ->
-                val now = System.currentTimeMillis()
-                val today = all.filter { it.device_time >= start }
-                fun signed(type: String, total: Long) = if (type == "refund") -total else total
-                val sales = today.sumOf { signed(it.type, it.total) }
-                // the same hours of the same weekday, a week ago
-                val before = all.filter { it.device_time >= start - 7 * 24 * 3_600_000L && it.device_time <= now - 7 * 24 * 3_600_000L }.sumOf { signed(it.type, it.total) }
-                val day = LocalDate.now().minusDays(7).dayOfWeek.getDisplayName(TextStyle.FULL, Locale.UK)
-                val tickets = today.filter { it.type == "sale" }.map { it.ticket_id }.distinct()
-                val byTicket = tickets.chunked(800).flatMap { db.service().ticketsById(it) }.associateBy { it.id }
-                val types = db.catalog().diningOptions().associateBy { it.id }
-                val pay = db.ops().allPaymentTypes().associateBy { it.id }
-                val paid = db.ops().paidBetween(device, start, now + 60_000)
-                val mix = paid.groupBy { pay[it.payment_type_id]?.name ?: "Other" }.mapValues { e -> e.value.sumOf { signed(it.type, it.amount) } }.filter { it.value != 0L }
-                val channels = today.groupBy { r -> byTicket[r.ticket_id]?.dining_option_id?.let { types[it]?.name } ?: "Other" }.mapValues { e -> e.value.sumOf { signed(it.type, it.total) } }.filter { it.value != 0L }
-                fun shares(m: Map<String, Long>): List<Share> {
-                    val total = m.values.sum().coerceAtLeast(1)
-                    return m.entries.sortedByDescending { it.value }.map { Share(it.key, it.value, Math.round(it.value * 100.0 / total).toInt()) }
-                }
-                val hours = today.groupBy { Instant.ofEpochMilli(it.device_time).atZone(zone).hour }.mapValues { e -> e.value.sumOf { signed(it.type, it.total) } }
-                val nowHour = Instant.ofEpochMilli(now).atZone(zone).hour
-                val first = minOf(hours.keys.minOrNull() ?: nowHour, (nowHour - 9).coerceAtLeast(0))
-                val open = orders.filter { it.open && it.lines.isNotEmpty() }
-                TodayUi(
-                    loaded = true, sales = sales,
-                    versus = if (before > 0) "${if (sales >= before) "+" else "−"}${Math.abs(Math.round((sales - before) * 100.0 / before))}% vs last $day" else "${today.count { it.type == "sale" }} receipts so far",
-                    up = sales >= before,
-                    covers = byTicket.values.sumOf { it.covers ?: 0 }, checks = tickets.size,
-                    openDue = open.sumOf { it.due }, openCount = open.size,
-                    hours = (first..nowHour).map { it to (hours[it] ?: 0L) },
-                    mix = shares(mix), channels = shares(channels),
-                    top = db.service().bestSellers(device, start).map { it.name to (it.qty + 500) / 1000 },
-                    retail = com.restopos.core.data.PosSettings.parse(db.ops().settings()).retail,
-                    refunded = today.filter { it.type == "refund" }.sumOf { it.total }, refunds = today.count { it.type == "refund" },
-                )
-            }
+        else clock.map { LocalDate.now() }.distinctUntilChanged().flatMapLatest { day ->
+            val from = start(day.minusDays(7)) - 1 // the queries leave their first instant out
+            combine(db.service().receiptsSince(device, from), service.orders(store), clock) { receipts, orders, _ -> receipts to orders }
+                .mapLatest { (receipts, orders) -> read(device, day, receipts, orders) }
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), TodayUi())
-}
 
-private val MIX = listOf(0xFFF2F4F7, 0xFF5FB56A, 0xFFE5484D, 0xFF3B82C4, 0xFF7C5CFA, 0xFFF5A524, 0xFF22C8F5).map { Color(it) }
-private fun short(cents: Long): String = if (cents >= 100_000) "Rs %.1fk".format(Locale.US, cents / 100_000.0) else Money.format(cents)
+    private fun start(day: LocalDate) = day.atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
+    private fun signed(type: String, amount: Long) = if (type == "refund") -amount else amount
+
+    private suspend fun read(device: String, day: LocalDate, all: List<ReceiptEntity>, orders: List<OrderInfo>): TodayUi {
+        val zone = ZoneId.systemDefault()
+        val start = start(day)
+        val now = System.currentTimeMillis()
+        fun at(ms: Long) = Instant.ofEpochMilli(ms).atZone(zone)
+        fun byHour(rows: List<ReceiptEntity>) = rows.groupBy { at(it.device_time).hour }.mapValues { e -> e.value.sumOf { signed(it.type, it.total) } }
+        val today = all.filter { it.device_time >= start }
+        val (sales, refunds) = today.partition { it.type != "refund" }
+        val weekAgo = all.filter { it.device_time < start(day.minusDays(6)) }
+        val tickets = sales.map { it.ticket_id }.distinct()
+        val byTicket = today.map { it.ticket_id }.distinct().chunked(800).flatMap { db.service().ticketsById(it) }.associateBy { it.id }
+        val types = db.catalog().diningOptions().associateBy { it.id }
+        val pay = db.ops().allPaymentTypes().associateBy { it.id }
+        val paid = db.ops().paidBetween(device, start - 1, now + 60_000).groupBy { pay[it.payment_type_id]?.name ?: "Other" }
+        val channels = today.groupBy { r -> byTicket[r.ticket_id]?.dining_option_id?.let { types[it]?.name } ?: "Other" }
+        val open = orders.filter { it.open && it.lines.isNotEmpty() }
+        return TodayUi(
+            loaded = true, net = today.sumOf { signed(it.type, it.total) }, gross = sales.sumOf { it.total },
+            refunded = refunds.sumOf { it.total }, refunds = refunds.size, checks = tickets.size,
+            lastSale = sales.maxOfOrNull { it.device_time }?.let { CLOCK.format(at(it)) },
+            before = weekAgo.filter { at(it.device_time).toLocalTime() <= at(now).toLocalTime() }.sumOf { signed(it.type, it.total) },
+            weekday = day.dayOfWeek.getDisplayName(TextStyle.FULL, Locale.UK),
+            covers = tickets.sumOf { byTicket[it]?.covers ?: 0 },
+            openDue = open.sumOf { it.due }, openCount = open.size,
+            hours = TodayFigures.hours(at(now).hour, byHour(today), sales.groupBy { at(it.device_time).hour }.mapValues { it.value.size }, byHour(weekAgo)),
+            paid = TodayFigures.shares(paid.mapValues { e -> e.value.sumOf { signed(it.type, it.amount) } }),
+            channels = TodayFigures.shares(channels.mapValues { e -> e.value.sumOf { signed(it.type, it.total) } }),
+            top = db.service().bestSellers(device, start - 1).map { it.name to it.qty },
+            retail = PosSettings.parse(db.ops().settings()).retail,
+        )
+    }
+
+    private companion object { val CLOCK: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm", Locale.UK) }
+}
 
 @Composable
 fun TodayScreen(vm: TodayViewModel, serviceLine: String, onReports: () -> Unit = {}) {
     val ui by vm.ui.collectAsState()
     val allowed by vm.allowed.collectAsState()
-    if (!allowed) {
-        Column(Modifier.fillMaxSize().padding(40.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterVertically)) {
-            T(L.today, 26.sp, 700, spacing = (-0.6).sp)
-            T("The day's figures are for those allowed to see them. Someone who is can show them with their PIN.", 15.sp, 500, V.Text2, lines = 3)
-            VBtn("Show the figures", bg = V.Blue, fg = Color.White, height = 56.dp, pad = 24.dp) { vm.unlock() }
-        }
-        return
+    if (allowed) TodayReport(ui, serviceLine, onReports)
+    else Column(Modifier.fillMaxSize().padding(40.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically)) {
+        T(L.today, 26.sp, 700, spacing = (-0.6).sp)
+        T("The day's figures are for those allowed to see them. Someone who is can show them with their PIN.", 15.sp, 500, V.Text2, lines = 3, align = TextAlign.Center)
+        VBtn("Show the figures", bg = V.Blue, fg = Color.White, height = 56.dp, pad = 24.dp) { vm.unlock() }
     }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start = 24.dp, end = 24.dp, top = 20.dp, bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
-        Row(verticalAlignment = Alignment.Bottom) {
+}
+
+private val GAP = 16.dp // between panels
+private val INSET = 24.dp // inside one
+private val WIDE = 840.dp // from here on, panels stand side by side
+
+// The day on one page, the most important first: what it came to and how its
+// hours went; three figures; then how it was paid and what sold.
+@Composable
+fun TodayReport(ui: TodayUi, serviceLine: String, onReports: () -> Unit = {}) = BoxWithConstraints(Modifier.fillMaxSize()) {
+    val wide = maxWidth >= WIDE
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start = 24.dp, end = 24.dp, top = 20.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(GAP)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(GAP)) {
             ScreenHead("$serviceLine · this till", L.todayTitle, Modifier.weight(1f))
             // other days, and the other figures: the till's reports
-            VBtn("Reports", height = 44.dp, pad = 18.dp, icon = VI.Note) { onReports() }
+            VBtn("Reports", height = 48.dp, pad = 20.dp, icon = VI.Note) { onReports() }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Kpi("Net sales", Money.format(ui.sales), ui.versus, if (ui.up) V.GreenText else V.RedText, Modifier.weight(1f))
-            if (ui.retail) {
-                // a shop has no tables: what came back, what a sale comes to, what is parked
-                Kpi("Refunded", Money.format(ui.refunded), if (ui.refunds == 0) "Nothing came back today" else "${ui.refunds} ${if (ui.refunds == 1) "return" else "returns"}, already off net sales", V.Text2, Modifier.weight(1f))
-                Kpi("Average sale", Money.format(if (ui.checks > 0) ui.sales / ui.checks else 0), "${ui.checks} ${if (ui.checks == 1) "sale" else "sales"}", V.Text2, Modifier.weight(1f))
-                Kpi("Parked", Money.format(ui.openDue), "${ui.openCount} ${if (ui.openCount == 1) "sale" else "sales"} waiting", V.Text2, Modifier.weight(1f))
-            } else {
-                Kpi("Covers", ui.covers.toString(), if (ui.covers > 0) "${Money.format(ui.sales / ui.covers)} per head" else "No table served yet", V.Text2, Modifier.weight(1f))
-                Kpi("Average check", Money.format(if (ui.checks > 0) ui.sales / ui.checks else 0), "${ui.checks} checks closed", V.Text2, Modifier.weight(1f))
-                Kpi("Still open", Money.format(ui.openDue), "${ui.openCount} orders in progress", V.Text2, Modifier.weight(1f))
-            }
+        // the first read takes a moment: no zeros that are not so
+        if (!ui.loaded) return@Column
+        if (wide) Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min).panel()) {
+            Taken(ui, Modifier.width(344.dp).padding(INSET))
+            Box(Modifier.width(1.dp).fillMaxHeight().background(V.RowLine))
+            DayChart(ui.hours, ui.weekday, Modifier.weight(1f).padding(INSET))
+        } else Column(Modifier.fillMaxWidth().panel()) {
+            Taken(ui, Modifier.fillMaxWidth().padding(INSET))
+            Box(Modifier.fillMaxWidth().height(1.dp).background(V.RowLine))
+            DayChart(ui.hours, ui.weekday, Modifier.fillMaxWidth().padding(INSET), lines = 2)
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            Column(Modifier.weight(1.6f).panel().padding(horizontal = 22.dp, vertical = 20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                T("Sales by hour", 17.sp, 700)
-                val max = ui.hours.maxOfOrNull { it.second }?.coerceAtLeast(1) ?: 1
-                Row(Modifier.fillMaxWidth().height(240.dp), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    ui.hours.forEachIndexed { i, (h, v) ->
-                        Column(Modifier.weight(1f).fillMaxHeight(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.Bottom)) {
-                            T(if (v > 0) short(v) else "", 11.sp, 500, V.Text2)
-                            Box(
-                                Modifier.fillMaxWidth().heightIn(min = 4.dp).height((190 * (v.coerceAtLeast(0).toFloat() / max)).dp)
-                                    .clip(RoundedCornerShape(8.dp, 8.dp, 4.dp, 4.dp))
-                                    .background(if (i == ui.hours.lastIndex) Brush.verticalGradient(listOf(V.Cyan, V.Blue)) else Brush.verticalGradient(listOf(V.Hover, V.Hover))),
-                            )
-                            T("$h:00", 12.sp, 500, V.Dim)
-                        }
-                    }
-                }
-            }
-            Column(Modifier.weight(1f).panel().padding(horizontal = 22.dp, vertical = 20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                T("Payment mix", 17.sp, 700)
-                if (ui.mix.isEmpty()) T("No payments yet today.", 14.sp, 500, V.Text3)
-                else {
-                    Row(Modifier.fillMaxWidth().height(14.dp).clip(RoundedCornerShape(7.dp)), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                        ui.mix.forEachIndexed { i, m -> if (m.amount > 0) Box(Modifier.weight(m.amount.toFloat()).fillMaxHeight().background(MIX[i % MIX.size])) }
-                    }
-                    Column {
-                        ui.mix.forEachIndexed { i, m ->
-                            Row(Modifier.padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Box(Modifier.size(10.dp).clip(RoundedCornerShape(3.dp)).background(MIX[i % MIX.size]))
-                                T(m.label, 15.sp, 500, modifier = Modifier.weight(1f))
-                                T(Money.format(m.amount), 15.sp, 500)
-                                T("${m.pct}%", 15.sp, 500, V.Text2, Modifier.width(44.dp), align = androidx.compose.ui.text.style.TextAlign.End)
-                            }
-                            Box(Modifier.fillMaxWidth().height(1.dp).background(V.RowLine))
-                        }
-                    }
-                }
-            }
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            Column(Modifier.weight(1f).panel().padding(horizontal = 22.dp, vertical = 20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                T("Best sellers", 17.sp, 700, modifier = Modifier.padding(bottom = 6.dp))
-                if (ui.top.isEmpty()) T("Nothing sold yet today.", 14.sp, 500, V.Text3)
-                ui.top.forEachIndexed { i, (name, qty) ->
-                    Row(Modifier.padding(vertical = 9.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                        Box(Modifier.size(28.dp).clip(RoundedCornerShape(8.dp)).background(V.Key), contentAlignment = Alignment.Center) { T((i + 1).toString(), 13.sp, 700) }
-                        T(name, 15.sp, 500, modifier = Modifier.weight(1f))
-                        T("$qty sold", 15.sp, 500, V.Dim)
-                    }
-                    Box(Modifier.fillMaxWidth().height(1.dp).background(V.RowLine))
-                }
-            }
+        Facts(ui, wide)
+        val panels: List<@Composable (Modifier) -> Unit> = listOfNotNull(
+            { m -> Shares("How it was paid", ui.paid, "No payments yet today.", m) },
+            { m -> Sellers(ui.top, m) },
             // a shop sells one way, over the counter: there are no channels to tell apart
-            if (!ui.retail) Column(Modifier.weight(1f).panel().padding(horizontal = 22.dp, vertical = 20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                T("Sales by channel", 17.sp, 700)
-                if (ui.channels.isEmpty()) T("No sales yet today.", 14.sp, 500, V.Text3)
-                ui.channels.forEach { c ->
-                    Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                        Row { T(c.label, 15.sp, 500); Gap(); T("${Money.format(c.amount)} · ${c.pct}%", 15.sp, 500) }
-                        Box(Modifier.fillMaxWidth().height(10.dp).clip(RoundedCornerShape(5.dp)).background(V.Stroke)) {
-                            Box(Modifier.fillMaxWidth(c.pct.coerceIn(0, 100) / 100f).fillMaxHeight().clip(RoundedCornerShape(5.dp)).background(V.Blue))
-                        }
-                    }
-                }
+            if (ui.retail) null else { m -> Shares("Sales by channel", ui.channels, "No sales yet today.", m) },
+        )
+        if (wide) Row(Modifier.fillMaxWidth().height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(GAP)) { panels.forEach { it(Modifier.weight(1f).fillMaxHeight()) } }
+        else panels.forEach { it(Modifier.fillMaxWidth()) }
+    }
+}
+
+// What the day came to, against last week, and how the figure is made up.
+@Composable
+private fun Taken(ui: TodayUi, modifier: Modifier) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        T("Net sales", 15.sp, 600, V.Text2)
+        val net = Money.format(ui.net)
+        // the whole figure, however long: never "Rs 1,234…"
+        T(net, when { net.length <= 12 -> 46; net.length <= 14 -> 40; net.length <= 16 -> 34; else -> 28 }.sp, 800, if (ui.net < 0) V.RedText else V.Text, spacing = (-1.2).sp, height = 54.sp)
+        if (ui.before > 0) {
+            val up = ui.net >= ui.before
+            val pct = Math.abs(Math.round((ui.net - ui.before) * 100.0 / ui.before))
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Chip("${if (up) "+" else "-"}${grouped(pct)}%", if (up) V.GreenWash else V.RedWash, if (up) V.GreenText else V.RedText, height = 28.dp, size = 14.sp, pad = 10.dp)
+                T("vs last ${ui.weekday} by now", 14.sp, 500, V.Text2)
+            }
+        } else T("No sales last ${ui.weekday} to compare with", 14.sp, 500, V.Text2, lines = 2)
+        Spacer(Modifier.weight(1f).heightIn(min = 12.dp))
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Sum("Sold", Money.format(ui.gross))
+            Sum(if (ui.refunds == 0) "Refunded" else "Refunded, ${counted(ui.refunds, "return")}", Money.format(-ui.refunded), if (ui.refunded > 0) V.RedText else V.Text)
+            if (ui.before > 0) Sum("Last ${ui.weekday} by now", Money.format(ui.before), V.Text2)
+        }
+    }
+}
+
+@Composable
+private fun Sum(label: String, amount: String, color: Color = V.Text) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        T(label, 15.sp, 500, V.Text2, Modifier.weight(1f))
+        T(amount, 15.sp, 700, color)
+    }
+}
+
+private fun grouped(n: Long) = "%,d".format(Locale.US, n)
+private fun counted(n: Int, one: String) = if (n == 1) "1 $one" else "${grouped(n.toLong())} ${one}s"
+
+@Composable
+private fun Facts(ui: TodayUi, wide: Boolean) {
+    val average = Money.format(if (ui.checks > 0) ui.net / ui.checks else 0)
+    val over = if (ui.refunded > 0) "After refunds" else "Net sales over ${counted(ui.checks, if (ui.retail) "sale" else "check")}"
+    val last = ui.lastSale?.let { "Last one at $it" } ?: "None yet"
+    val rows = if (ui.retail) listOf(
+        Triple("Sales", grouped(ui.checks.toLong()), last),
+        Triple("Average sale", average, if (ui.checks == 0) "None yet" else over),
+        Triple("Parked", Money.format(ui.openDue), if (ui.openCount == 0) "Nothing waiting" else "${counted(ui.openCount, "sale")} waiting"),
+    ) else listOf(
+        Triple("Covers", grouped(ui.covers.toLong()), if (ui.covers > 0) "${Money.format(ui.net / ui.covers)} per head" else "No table served yet"),
+        Triple("Average check", average, if (ui.checks == 0) "None closed yet" else "${counted(ui.checks, "check")} closed"),
+        Triple("Still open", Money.format(ui.openDue), if (ui.openCount == 0) "No order in progress" else "${counted(ui.openCount, "order")} in progress"),
+    )
+    if (wide) Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min).panel()) {
+        rows.forEachIndexed { i, (label, value, sub) ->
+            if (i > 0) Box(Modifier.width(1.dp).fillMaxHeight().background(V.RowLine))
+            Column(Modifier.weight(1f).padding(horizontal = INSET, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                T(label, 14.sp, 600, V.Text2)
+                T(value, 24.sp, 700, spacing = (-0.6).sp)
+                T(sub, 13.sp, 500, V.Text2)
+            }
+        }
+    } else Column(Modifier.fillMaxWidth().panel()) {
+        rows.forEachIndexed { i, (label, value, sub) ->
+            if (i > 0) Box(Modifier.fillMaxWidth().height(1.dp).background(V.RowLine))
+            Row(Modifier.padding(horizontal = INSET, vertical = 16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) { T(label, 15.sp, 600); T(sub, 13.sp, 500, V.Text2, lines = 2) }
+                T(value, 20.sp, 700)
             }
         }
     }
 }
 
 @Composable
-private fun Kpi(label: String, value: String, sub: String, subColor: Color, modifier: Modifier) {
-    Column(modifier.panel().padding(horizontal = 20.dp, vertical = 18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        T(label, 14.sp, 500, V.Text2)
-        T(value, 30.sp, 700, spacing = (-1).sp)
-        T(sub, 13.sp, 500, subColor)
+private fun ListPanel(title: String, empty: String?, modifier: Modifier, rows: @Composable () -> Unit) {
+    Column(modifier.panel().padding(INSET), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        T(title, 17.sp, 700)
+        if (empty != null) T(empty, 15.sp, 500, V.Text2, lines = 2) else rows()
     }
 }
+
+// A name and its figure, over a bar for its part of the whole.
+@Composable
+private fun Measure(label: String, note: String?, figure: String, part: Float, color: Color = V.Text) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            T(label, 15.sp, 600, modifier = Modifier.weight(1f))
+            T(figure, 15.sp, 700, color)
+            if (note != null) T(note, 14.sp, 500, V.Text2, Modifier.width(44.dp), align = TextAlign.End)
+        }
+        Box(Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)).background(V.Key)) {
+            if (part > 0f) Box(Modifier.fillMaxWidth(part.coerceIn(0.01f, 1f)).fillMaxHeight().clip(RoundedCornerShape(3.dp)).background(V.Blue))
+        }
+    }
+}
+
+@Composable
+private fun Shares(title: String, rows: List<TodayFigures.Share>, empty: String, modifier: Modifier) =
+    ListPanel(title, empty.takeIf { rows.isEmpty() }, modifier) {
+        rows.forEach { Measure(it.label, it.pct?.let { p -> if (p == 0) "<1%" else "$p%" } ?: "", Money.format(it.amount), (it.pct ?: 0) / 100f, if (it.amount < 0) V.RedText else V.Text) }
+    }
+
+@Composable
+private fun Sellers(top: List<Pair<String, Long>>, modifier: Modifier) =
+    ListPanel("Best sellers", "Nothing sold yet today.".takeIf { top.isEmpty() }, modifier) {
+        val most = top.maxOfOrNull { it.second }?.coerceAtLeast(1) ?: 1
+        // what is sold by weight is not rounded to whole ones: 0.35 sold, not 0
+        top.forEach { (name, qty) -> Measure(name, null, "${DocLines.shown(qty.toInt())} sold", qty.toFloat() / most) }
+    }

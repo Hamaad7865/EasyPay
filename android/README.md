@@ -126,9 +126,12 @@ handoff (`feature/main/MainShell.kt` holds every screen):
 - **Orders:** every order opened on this tablet that is not fully paid, as a
   list to search and sort.
 - **Today's sales:** this till's receipts today: net sales against the same
-  hours a week ago, covers, average check, what is still open, sales by hour,
-  payment mix, best sellers and sales by order type. Needs
-  `shift.view_report`, or someone who has it to show them.
+  hours a week ago and how they are made up; each hour beside the same hour a
+  week ago, on through those still to come (tap one to read it in full);
+  covers, average check and what is still open (in a shop: sales, average sale
+  and what is parked); how it was paid, best sellers and, in a restaurant,
+  sales by order type. It moves on by itself with the clock, past midnight
+  too. Needs `shift.view_report`, or someone who has it to show them.
 - **Menu & stock:** every item with its category, station, options and price,
   and a switch for sold out (`item.set_available`; needs `items.availability`
   or `items.edit`, or an approval). A sold-out item stays on the menu, greyed.
