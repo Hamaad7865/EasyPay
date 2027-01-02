@@ -457,10 +457,13 @@ class PullApplier @Inject constructor(private val db: TillDatabase) {
             // figure the server worked out once the sale got there, and one
             // this tablet issued keeps its own row until the server sends it.
             changes["credit_notes"]?.let { rows ->
-                db.notes().upsert(rows.mapNotNull {
+                val notes = db.notes()
+                notes.upsert(rows.mapNotNull {
                     CreditNoteEntity(
                         id(it), str(it, "tenant_id") ?: "", str(it, "store_id") ?: store, str(it, "device_id") ?: "", str(it, "number") ?: return@mapNotNull null,
-                        lng(it, "amount") ?: 0, lng(it, "balance") ?: 0, str(it, "refund_id") ?: "", str(it, "customer_id"), str(it, "valid_to")?.take(10),
+                        lng(it, "amount") ?: 0, lng(it, "balance") ?: 0, str(it, "refund_id") ?: "",
+                        // a customer's name put on it here stays until the server has it
+                        str(it, "customer_id") ?: if (notes.waitingName(id(it)) > 0) notes.note(id(it))?.customer_id else null, str(it, "valid_to")?.take(10),
                         str(it, "status") ?: "open", str(it, "issued_by"), time(it, "created_at") ?: System.currentTimeMillis(), lng(it, "server_seq"), pulled = true,
                     )
                 })

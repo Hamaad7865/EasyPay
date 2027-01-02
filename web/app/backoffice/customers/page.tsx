@@ -1,5 +1,6 @@
 import { Contact } from "lucide-react";
 import { stillOpen, toPaySql } from "@/lib/deposits";
+import { spendable } from "@/lib/credit-notes";
 import { tenantContext } from "@/lib/tenant";
 import { readShared } from "@/lib/db";
 import { act, backTo, Refused, text, uuid } from "@/lib/action";
@@ -68,6 +69,8 @@ type Row = {
   deposits: { id: string; number: string; status: string; collect_by: string; to_pay: string; owed: string; free: string; over: number }[];
   // what a shop's customer owes on account (0114), less what was paid over
   owes: string;
+  // what they have to spend on credit notes (0109)
+  credit: string;
   // loyalty points (0128): the balance, the card, and the last receipts that moved points
   points: string; card: string | null;
   history: { number: string; type: string; at: string; earned: string; used: string }[];
@@ -113,7 +116,13 @@ export default async function CustomersPage({ searchParams }: { searchParams: Se
                   ctx.mode === "retail"
                     ? `(select coalesce(sum(account_owed(b)), 0) from account_bills b where b.tenant_id = cu.tenant_id and b.customer_id = cu.id and b.deleted_at is null)`
                     : `0`
-                } as owes
+                } as owes,
+                ${
+                  ctx.mode === "retail"
+                    ? `(select coalesce(sum(n.balance), 0) from credit_notes n where n.tenant_id = cu.tenant_id and n.customer_id = cu.id and n.deleted_at is null
+                          and ${spendable("n", "(now() at time zone coalesce((select timezone from stores where tenant_id = $1 and deleted_at is null order by created_at limit 1), 'UTC'))::date")})`
+                    : `0`
+                } as credit
            from customers cu
           where cu.tenant_id = $1 and cu.deleted_at is null
           order by lower(cu.name) limit ${MOST + 1}`,
@@ -145,6 +154,8 @@ export default async function CustomersPage({ searchParams }: { searchParams: Se
     })),
     owes: Number(r.owes),
     owes_shown: money(Math.abs(Number(r.owes)), d.s.decimals),
+    credit: Number(r.credit),
+    credit_shown: money(Number(r.credit), d.s.decimals),
     points: Number(r.points),
     points_shown: (Number(r.points) < 0 ? "-" : "") + money(Math.abs(Number(r.points)), d.s.decimals),
     card: r.card?.trim() || null,

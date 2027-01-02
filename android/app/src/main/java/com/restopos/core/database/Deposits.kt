@@ -135,6 +135,10 @@ interface DepositDao {
               ORDER BY CASE WHEN status = 'open' THEN 0 WHEN owed > 0 THEN 1 ELSE 2 END, device_time DESC LIMIT 500""")
     fun all(): Flow<List<DepositEntity>>
 
+    // the cancelled deposit whose money is on this credit note
+    @Query("SELECT * FROM deposits WHERE credit_note_id = :note LIMIT 1")
+    suspend fun ofNote(note: String): DepositEntity?
+
     @Query("SELECT * FROM deposits WHERE status = 'open'")
     suspend fun open(): List<DepositEntity>
 

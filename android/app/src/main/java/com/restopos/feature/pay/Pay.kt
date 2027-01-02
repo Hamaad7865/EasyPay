@@ -195,6 +195,11 @@ data class PayUi(
     // here, or a restaurant), and whether the number is being asked for
     val noteType: PaymentTypeEntity? = null,
     val noteAsk: Boolean = false,
+    // the customer on the sale, their notes that can be spent (the one that
+    // ends first before the others), and the numbers of those used on this bill
+    val who: String? = null,
+    val notes: List<com.restopos.core.database.CreditNoteEntity> = emptyList(),
+    val notesUsed: Set<String> = emptySet(),
     // a shop that sells on account (0114): the key and what it says; null: not offered
     val account: AccountOffer? = null,
     // loyalty points (0128): the key, and whether its sheet is open; null: not offered
@@ -214,6 +219,8 @@ data class PayUi(
     // amount stays what the payment is recorded for.
     val due: Long get() = hand?.takeIf { it.net }?.take ?: amount
     val giveBack: Long get() = hand?.takeIf { it.net }?.back ?: 0
+    // the customer's notes not used on this bill yet
+    val notesLeft: List<com.restopos.core.database.CreditNoteEntity> get() = notes.filter { it.number !in notesUsed }
     val cash: Boolean get() = method?.kind == "cash"
     val tendered: Long get() = (tend.toLongOrNull() ?: 0) * 100
     val short: Boolean get() = cash && tend.isNotEmpty() && tendered < due
@@ -322,21 +329,31 @@ class PayViewModel @Inject constructor(
 
     // A credit note spent on this sale (0109): as much of it as is due, or
     // all that is left on it, taken as a share; the rest of the sale is paid
-    // any other way. One note on a sale: a second replaces the first.
-    fun useNote(number: String) = viewModelScope.launch {
-        val s = _ui.value
-        val type = s.noteType ?: run { Toaster.say("This till has not been sent the shop's Credit note payment type yet. Let it sync."); return@launch }
-        if (s.exchangeOf != null) { Toaster.say("A credit note cannot pay for an exchange. Finish the exchange, then spend the note on a sale."); return@launch }
+    // any other way. Several notes may pay for one sale; the same one again
+    // takes its own place.
+    fun useNote(number: String) = viewModelScope.launch { spendNote(number) }
+
+    // The customer's notes one after the other, until the bill is covered.
+    fun useNotes() = viewModelScope.launch {
+        for (n in _ui.value.notesLeft) { if (_ui.value.remaining <= 0 || !spendNote(n.number)) break }
+    }
+
+    private suspend fun spendNote(number: String): Boolean {
+        val type = _ui.value.noteType ?: run { Toaster.say("This till has not been sent the shop's Credit note payment type yet. Let it sync."); return false }
+        if (_ui.value.exchangeOf != null) { Toaster.say("A credit note cannot pay for an exchange. Finish the exchange, then spend the note on a sale."); return false }
         val n = creditNotes.find(number)
-        creditNotes.refusal(n)?.let { Toaster.say(it); _ui.value = _ui.value.copy(noteAsk = false); return@launch }
-        val others = shares.filter { it.input.paymentTypeId != type.id }
-        val due = s.remaining + shares.filter { it.input.paymentTypeId == type.id }.sumOf { it.input.amount }
-        val amount = ReturnRules.noteCover(n!!.balance, due)
-        if (amount <= 0) { Toaster.say("There is nothing due for the note to cover"); return@launch }
+        creditNotes.refusal(n)?.let { Toaster.say(it); _ui.value = _ui.value.copy(noteAsk = false); return false }
+        // read after the note was: two taps close together each see what the other took
+        val s = _ui.value
+        if (s.busy || s.done != null) return false
+        val (same, others) = shares.partition { it.input.paymentTypeId == type.id && it.input.reference == n!!.number }
+        val amount = ReturnRules.noteCover(n!!.balance, s.remaining + same.sumOf { it.input.amount })
+        if (amount <= 0) { Toaster.say("There is nothing due for the note to cover"); return false }
         shares = others + Share("Credit note ${n.number}", PayInput(type.id, amount, amount, 0, n.number, label = "Credit note ${n.number}"))
         keep(ticketId, s.n, if (s.split == "amount") "amount" else "equal")
         show(s.copy(noteAsk = false, tend = "", piece = 0))
         Toaster.say("Credit note ${n.number}: ${Money.format(amount)} of it used" + (if (n.balance > amount) " · ${Money.format(n.balance - amount)} stays on it" else " · it is used up"))
+        return true
     }
 
     // What is written down, one entry per order: two bills can be half paid at
@@ -452,6 +469,8 @@ class PayViewModel @Inject constructor(
             split = if (ex != null) "full" else split ?: cur.split, n = if (cur.loaded) cur.n else maxOf(2, t.covers ?: 2),
             exchangeOf = ex?.number, credit = ex?.credit ?: 0, policy = if (ex?.gift != null) com.restopos.core.data.GiftReceipts.policy(settings.returns) else settings.returns,
             noteType = if (settings.retail) db.notes().paymentType() else null,
+            who = t.customer_id?.let { db.customers().customer(it)?.name },
+            notes = if (settings.retail) t.customer_id?.let { creditNotes.usable(it) }.orEmpty() else emptyList(),
             account = if (settings.accounts) {
                 val c = t.customer_id?.let { db.customers().customer(it) }
                 AccountOffer(db.accounts().paymentType()?.id, c?.name, c?.let { db.accounts().balance(it.id) } ?: 0, staff.can("sale.on_account"))
@@ -527,6 +546,7 @@ class PayViewModel @Inject constructor(
             shortBy = (state as? ReturnRules.PayState.Short)?.needed ?: 0,
             noteOut = (state as? ReturnRules.PayState.Note)?.amount ?: 0,
             paid = earlier + shares.map { PaidRow(it.type, it.input.amount) },
+            notesUsed = s.noteType?.let { t -> shares.filter { it.input.paymentTypeId == t.id }.mapNotNull { it.input.reference }.toSet() } ?: emptySet(),
             pending = taken, part = (shares.size + 1).coerceAtMost(s.n), piece = PayParts.piece(s.piece, remaining),
         )
     }
@@ -956,7 +976,9 @@ fun PayScreen(vm: PayViewModel, onBack: () -> Unit, onSplit: () -> Unit, onFinis
                         ) {
                             VIcon(VI.Receipt, 20.dp, V.BlueSoft)
                             T("Credit note", 16.sp, 800, V.BlueSoft)
-                            T("Scan the slip, or type its number", 13.sp, 600, V.Text2)
+                            val left = ui.notesLeft
+                            if (left.isEmpty()) T(if (ui.notes.isEmpty()) "Scan the slip, or type its number" else "All of ${ui.who ?: "the customer"}'s notes are used here", 13.sp, 600, V.Text2, lines = 1)
+                            else T("${ui.who ?: "The customer"} has ${Money.format(left.sumOf { it.balance })}" + (if (left.size > 1) " on ${left.size} notes" else ""), 14.sp, 800, V.GreenText, lines = 1)
                         }
                     }
                     // a shop's customer accounts (0114): this payment goes on the customer's account;
@@ -1067,12 +1089,12 @@ fun PayScreen(vm: PayViewModel, onBack: () -> Unit, onSplit: () -> Unit, onFinis
                             off != null && ui.giveBack > 0 -> "$off is more than what is added. Give ${Money.format(ui.giveBack)} back${ui.edit?.by?.let { " by $it" } ?: ""}, then press Give back to record it."
                             off != null && settled -> "$off pays for what is added exactly. Nothing changes hands: press Record."
                             settled && ui.shortBy > 0 -> "The goods that come back are worth ${Money.format(ui.shortBy)} and this shop does not refund. Go back and add to the sale until it comes to at least that."
-                            settled && ui.noteOut > 0 -> "The goods that come back are worth ${Money.format(ui.noteOut)} more than this sale. That stays with the customer on a credit note, printed after the receipt: press Credit note to record the exchange."
+                            settled && ui.noteOut > 0 -> "The goods that come back are worth ${Money.format(ui.noteOut)} more than this sale. That stays with the customer on a credit note, printed after the receipt: press Credit note to record the exchange." + if (ui.who == null) " Go back and add the customer first if they want it under their name." else ""
                             settled && ui.back > 0 -> "The goods that come back are worth ${Money.format(ui.back)} more than this sale. Give that back by ${ui.method?.name ?: "the payment type you pick"}, then press Give back to record the exchange."
                             settled -> "The goods that come back cover this sale exactly. Nothing changes hands: press Exchange to record it."
                             else -> ui.method?.let { how(it, ui.due) }
                         }
-                        say?.let { T(it, 17.sp, 700, V.Soft, Modifier.width(440.dp), lines = 4, align = TextAlign.Center, height = 25.sp) }
+                        say?.let { T(it, 17.sp, 700, V.Soft, Modifier.width(440.dp), lines = 6, align = TextAlign.Center, height = 25.sp) }
                         if (!settled) Field(ui.reference, vm::reference, "Reference or last 4 digits (optional)", Modifier.width(360.dp))
                     }
                 }
@@ -1101,7 +1123,7 @@ fun PayScreen(vm: PayViewModel, onBack: () -> Unit, onSplit: () -> Unit, onFinis
     }
 
     if (typing && ui.split == "amount") PieceSheet(ui.remaining, onDismiss = { typing = false }) { typing = false; vm.piece(it) }
-    if (ui.noteAsk) NoteSheet(onDismiss = { vm.askNote(false) }) { vm.useNote(it) }
+    if (ui.noteAsk) NoteSheet(ui, onDismiss = { vm.askNote(false) }, onAll = { vm.useNotes() }) { vm.useNote(it) }
     if (ui.pointsAsk) ui.points?.let { p -> PointsSheet(p, onDismiss = { vm.askPoints(false) }) { vm.usePoints(it) } }
 
     if (leaving) {
@@ -1192,13 +1214,34 @@ private fun PointsSheet(p: PointsOffer, onDismiss: () -> Unit, onUse: (Long) -> 
     }
 }
 
-// A credit note's number, scanned from its slip or typed (0109).
+// A credit note's number, scanned from its slip or typed (0109); or, with a
+// customer on the sale, one of theirs, tapped.
 @Composable
-private fun NoteSheet(onDismiss: () -> Unit, onUse: (String) -> Unit) {
+private fun NoteSheet(ui: PayUi, onDismiss: () -> Unit, onAll: () -> Unit, onUse: (String) -> Unit) {
     var typed by remember { mutableStateOf("") }
     LaunchedEffect(Unit) { Scanner.codes.collect { onUse(it) } }
     Sheet(onDismiss = onDismiss, width = 480.dp, gap = 14.dp) {
         SheetHead("Credit note", "Scan the slip, or type the number on it. As much of the note as is due is used; the rest of the sale is paid any other way.", onDismiss)
+        val mine = ui.notesLeft
+        if (mine.isNotEmpty()) {
+            T("${ui.who ?: "The customer"}'s notes", 14.sp, 700, V.Text2)
+            Column(Modifier.fillMaxWidth().heightIn(max = 232.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                mine.forEach { n ->
+                    Row(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(V.Key).clickable { onUse(n.number) }.padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            T(n.number, 15.sp, 700)
+                            T(com.restopos.core.data.CreditBook.lastDay(n.valid_to), 12.5.sp, 600, if (com.restopos.core.data.CreditBook.endsSoon(n.valid_to)) V.AmberText else V.Text2)
+                        }
+                        T(Money.format(n.balance), 16.sp, 800, V.GreenText)
+                    }
+                }
+            }
+            // one is not enough for the bill: the lot, as far as it goes
+            if (mine.size > 1 && mine.first().balance < ui.remaining) VBtn("Use them all · ${Money.format(minOf(mine.sumOf { it.balance }, ui.remaining))}", Modifier.fillMaxWidth(), V.Green, V.GreenInk, 54.dp, weight = 800) { onAll() }
+        }
         Field(typed, { typed = it.uppercase().take(40) }, "CN number, as on the slip", Modifier.fillMaxWidth(), onDone = { if (typed.isNotBlank()) onUse(typed.trim()) })
         VBtn("Use it", Modifier.fillMaxWidth(), if (typed.isNotBlank()) V.Blue else V.Key, if (typed.isNotBlank()) Color.White else V.Text2, 58.dp, weight = 800, enabled = typed.isNotBlank()) { onUse(typed.trim()) }
     }

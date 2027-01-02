@@ -32,6 +32,12 @@ data class CreditNoteEntity(
     val pulled: Boolean = false,
 )
 
+// A note with something on it that names its customer, as the Credit notes screen lists them.
+data class HeldNote(
+    val id: String, val number: String, val amount: Long, val balance: Long, val valid_to: String?, val created_at: Long,
+    val customer_id: String, val name: String?, val phone: String?,
+)
+
 @Dao
 interface CreditNoteDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
@@ -52,6 +58,32 @@ interface CreditNoteDao {
     // the open notes, newest first, for the Receipts screen's list
     @Query("SELECT * FROM credit_notes WHERE status = 'open' ORDER BY created_at DESC LIMIT 200")
     fun open(): Flow<List<CreditNoteEntity>>
+
+    // Every note that can be spent on `today` (yyyy-mm-dd) and names a customer. One that names
+    // nobody is left out: it belongs to whoever holds the slip, and is found by its number alone.
+    @Query("""SELECT n.id, n.number, n.amount, n.balance, n.valid_to, n.created_at, n.customer_id, c.name, c.phone
+              FROM credit_notes n LEFT JOIN customers c ON c.id = n.customer_id
+              WHERE n.customer_id IS NOT NULL AND n.status = 'open' AND n.balance > 0 AND (n.valid_to IS NULL OR n.valid_to >= :today)""")
+    fun held(today: String): Flow<List<HeldNote>>
+
+    // one customer's, to spend: the one that ends first before the others
+    @Query("""SELECT * FROM credit_notes WHERE customer_id = :customer AND status = 'open' AND balance > 0 AND (valid_to IS NULL OR valid_to >= :today)
+              ORDER BY valid_to IS NULL, valid_to, created_at""")
+    suspend fun usable(customer: String, today: String): List<CreditNoteEntity>
+
+    // all of one customer's, the ones used up, cancelled and expired too
+    @Query("SELECT * FROM credit_notes WHERE customer_id = :customer ORDER BY created_at DESC LIMIT 60")
+    fun of(customer: String): Flow<List<CreditNoteEntity>>
+
+    @Query("SELECT * FROM credit_notes WHERE id = :id")
+    fun watch(id: String): Flow<CreditNoteEntity?>
+
+    @Query("UPDATE credit_notes SET customer_id = :customer WHERE id = :id AND customer_id IS NULL")
+    suspend fun name(id: String, customer: String): Int
+
+    // a name given here and not sent yet: the server's row does not have it
+    @Query("SELECT COUNT(*) FROM outbox WHERE state = 'pending' AND type = 'note.name' AND payload LIKE '%' || :id || '%'")
+    suspend fun waitingName(id: String): Int
 
     // the shop's credit-note type (server 0109); a restaurant has none
     @Query("SELECT * FROM payment_types WHERE kind = 'credit_note' AND deleted_at IS NULL AND is_active LIMIT 1")

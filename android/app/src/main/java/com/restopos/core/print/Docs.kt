@@ -57,7 +57,15 @@ data class CreditNoteDoc(
     val cashier: String?,
     // what it came from: an exchange's receipt, or a cancelled deposit (0113)
     val fromLabel: String = "From exchange of",
+    // printed again later: what is left on it then, when some of it was spent, and the day it printed
+    val left: Long? = null,
+    val again: Long? = null,
 )
+
+// What a customer has to spend, note by note (the till's Credit notes screen).
+// It is no note itself: it has no bars, and says so.
+data class CreditDoc(val customer: String, val phone: String?, val time: Long, val cashier: String?, val notes: List<CreditLine>)
+data class CreditLine(val number: String, val left: Long, val validTo: String?)
 
 // A sale without its prices, for whoever is given the goods (core/data/
 // GiftReceipts): until when they can be exchanged, the shop's conditions, and
@@ -414,15 +422,42 @@ object Docs {
         p.align(EscPos.Align.Center).bold(true).big(true).line("CREDIT NOTE").big(false)
         p.tall(true).line(d.number).tall(false).bold(false).align(EscPos.Align.Left)
         p.rule()
-        p.bold(true).tall(true).row("VALUE", "Rs " + num(d.amount, decimals)).tall(false).bold(false)
+        p.bold(true).tall(true).row(if (d.left == null) "VALUE" else "LEFT ON IT", "Rs " + num(d.left ?: d.amount, decimals)).tall(false).bold(false)
+        if (d.left != null) p.row("Issued for", "Rs " + num(d.amount, decimals))
         p.row("Valid to", d.validTo?.let { stampDate(it) } ?: "Does not expire")
         d.customer?.takeIf { it.isNotBlank() }?.let { p.row("Customer", it) }
-        p.row(d.fromLabel, d.fromReceipt)
+        // a note of another till may have come without what it was issued from
+        if (d.fromReceipt.isNotBlank()) p.row(d.fromLabel, d.fromReceipt)
         p.row(stamp(d.time), d.cashier ?: "")
+        d.again?.let { p.row("Printed again", stamp(it)) }
         p.rule()
         p.wrapped("Spend it on any purchase at this shop, in one go or in parts. Keep this slip: it is the note.")
         p.line()
         p.barcode(d.number)
+        p.end(paper)
+        return p.bytes()
+    }
+
+    // A customer's credit: each note with what is left on it and its last day, and the total.
+    fun credit(d: CreditDoc, shop: Shop, paper: Paper, decimals: Int, logo: Raster? = null): ByteArray {
+        val p = page(paper)
+        p.head(shop, logo)
+        p.rule()
+        p.align(EscPos.Align.Center).bold(true).big(true).line("YOUR CREDIT").big(false).bold(false).align(EscPos.Align.Left)
+        p.rule()
+        p.row("Customer", d.customer)
+        d.phone?.takeIf { it.isNotBlank() }?.let { p.row("Phone", it) }
+        p.row(stamp(d.time), d.cashier ?: "")
+        p.rule()
+        d.notes.forEach { n ->
+            p.row(n.number, num(n.left, decimals))
+            p.line("  " + (n.validTo?.let { "Valid to " + stampDate(it) } ?: "Does not expire"))
+        }
+        p.rule()
+        p.bold(true).tall(true).row("TO SPEND", "Rs " + num(d.notes.sumOf { it.left }, decimals)).tall(false).bold(false)
+        p.rule()
+        p.wrapped("This is a summary, not a credit note.")
+        p.line()
         p.end(paper)
         return p.bytes()
     }

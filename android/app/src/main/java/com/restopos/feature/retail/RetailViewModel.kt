@@ -75,6 +75,9 @@ data class SaleUi(
     // a shop that sells on account (0114), or bills still owed when it no longer does
     val accounts: Boolean = false,
     val accountsPending: Boolean = false,
+    // a shop with credit notes (0109), and what the customer on the sale has to spend on theirs
+    val notes: Boolean = false,
+    val credit: Long = 0,
 ) {
     val empty: Boolean get() = lines.isEmpty()
     // how many things are on the sale, beside its total
@@ -115,6 +118,7 @@ class RetailViewModel @Inject constructor(
     private val staff: StaffSession,
     private val approvals: Approvals,
     private val exchanges: Exchanges,
+    private val creditNotes: com.restopos.core.data.CreditNotes,
 ) : ViewModel() {
     private val _ui = MutableStateFlow(SaleUi())
     val ui: StateFlow<SaleUi> = _ui
@@ -188,6 +192,8 @@ class RetailViewModel @Inject constructor(
             depositsPending = com.restopos.core.data.PosSettings.parse(db.ops().settings()).retail && db.deposits().pending() > 0,
             accounts = com.restopos.core.data.PosSettings.parse(db.ops().settings()).accounts,
             accountsPending = com.restopos.core.data.PosSettings.parse(db.ops().settings()).retail && db.accounts().openCount() > 0,
+            notes = db.notes().paymentType() != null,
+            credit = t?.customer_id?.let { id -> creditNotes.usable(id).sumOf { it.balance } } ?: 0,
             collecting = rows.filter { it.voided_at == null && !it.paid }.firstNotNullOfOrNull { it.deposit_line_id }
                 ?.let { db.deposits().line(it) }?.let { db.deposits().deposit(it.deposit_id) },
         )
@@ -424,6 +430,30 @@ class RetailViewModel @Inject constructor(
         if (_ui.value.ticket == null && customerId == null) return@launch
         tickets.setCustomer(customerId).onFailure { Toaster.say(it.message) }
         reload()
+    }
+
+    // From the Credit notes screen: the customer goes on the sale on the register.
+    fun serve(customerId: String, then: () -> Unit) = viewModelScope.launch {
+        reload()
+        tickets.setCustomer(customerId).onFailure { Toaster.say(it.message); return@launch }
+        reload()
+        then()
+        Toaster.say("${_ui.value.customer ?: "The customer"} is on the sale" + if (_ui.value.credit > 0) ". Pay offers their ${Money.format(_ui.value.credit)} of credit." else "")
+    }
+
+    // One of their notes, to be spent: Pay opens with it when something is rung
+    // up; on an empty sale its customer goes on the sale first.
+    fun spend(n: com.restopos.core.database.CreditNoteEntity, onSell: () -> Unit, onPay: (String) -> Unit) = viewModelScope.launch {
+        reload()
+        when {
+            !_ui.value.empty -> {
+                // a sale for nobody yet is theirs: the rest of their credit is offered too
+                if (_ui.value.ticket?.customer_id == null && n.customer_id != null) { tickets.setCustomer(n.customer_id).onFailure { Toaster.say(it.message) }; reload() }
+                onPay(n.number)
+            }
+            n.customer_id != null -> serve(n.customer_id, onSell)
+            else -> { onSell(); Toaster.say("Ring up what the customer takes, then scan ${n.number} or type it on Pay.") }
+        }
     }
 
     // Park: the sale waits as it is, and an empty one takes its place.

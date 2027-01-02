@@ -152,7 +152,7 @@ export const GROUPS: NavGroup[] = [
       { href: "/backoffice/invoices", label: "Invoices", icon: ScrollText, words: "invoice tax invoice a4 pdf business customer company b2b b2g brn vat bill send due overdue unpaid paid partly payment bank transfer cheque facture" },
       { href: "/backoffice/receipts", label: "Receipts", icon: Receipt, words: "refund reprint payment correction bills paid orders" },
       { href: "/backoffice/mra", label: "MRA e-invoicing", mra: true, icon: FileCheck, words: "mra e-invoicing einvoicing fiscal fiscalised irn qr code invoices tax authority ebs connected refused training test drive" },
-      { href: "/backoffice/credit-notes", label: "Credit notes", only: "retail", icon: Ticket, words: "return exchange slip balance voucher cancel void" },
+      { href: "/backoffice/credit-notes", label: "Credit notes", only: "retail", icon: Ticket, words: "return exchange slip balance voucher cancel void store credit customer has left to spend expiring" },
       { href: "/backoffice/gift-receipts", label: "Gift receipts", only: "retail", icon: Gift, words: "gift receipt present exchange slip no price return days cancel lost conditions settings" },
       { href: "/backoffice/deposits", label: "Deposits", only: "retail", icon: PackageCheck, words: "layaway lay-by layby reserve hold held put aside part payment collect overdue" },
       { href: "/backoffice/accounts", label: "Accounts", only: "retail", icon: BookUser, words: "customer accounts on account credit owe owed debt debtors receivables reconciliation statement aged balance overdue pay later settle pay off print who owes what" },

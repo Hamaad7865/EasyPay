@@ -63,6 +63,12 @@ class Hand private constructor(private val scene: ComposeScene, private val owne
 
     fun all(): List<String> = written().map { it.words }
     fun has(text: String) = all().any { it.contains(text) }
+    // what does not show in full: words that ended in "…" or ran out of their place
+    fun cut(): List<String> = nodes().let { l -> ui { l.filter { n ->
+        val got = ArrayList<androidx.compose.ui.text.TextLayoutResult>()
+        n.config.getOrNull(SemanticsActions.GetTextLayoutResult)?.action?.invoke(got)
+        got.any { t -> (0 until t.lineCount).any { t.isLineEllipsized(it) || t.getLineRight(it) - t.getLineLeft(it) > t.size.width + 2 } }
+    }.map { words(it) } } }
     fun until(text: String, ms: Int = 8000) {
         val end = System.currentTimeMillis() + ms
         while (System.currentTimeMillis() < end) { if (has(text)) return; wait(120) }

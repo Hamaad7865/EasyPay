@@ -107,7 +107,7 @@ private const val BARS = "M4 6v12M8 6v12M11 6v12M15 6v12M18 6v12M20 6v12"
 // onFast: the sale paid in cash, the exact amount, without the payment screen.
 @Composable
 // onDeposits: the Deposits screen, on the deposit whose slip was scanned if any (0113).
-fun RetailSellScreen(vm: RetailViewModel, more: MoreViewModel, onPay: () -> Unit, onFast: () -> Unit, onReceipts: () -> Unit, onReceipt: (String) -> Unit, onStock: () -> Unit, onNote: (String) -> Unit = {}, onDeposits: (String?) -> Unit = {}, onAccounts: () -> Unit = {}, onGift: (String) -> Unit = {}) {
+fun RetailSellScreen(vm: RetailViewModel, more: MoreViewModel, onPay: () -> Unit, onFast: () -> Unit, onReceipts: () -> Unit, onReceipt: (String) -> Unit, onStock: () -> Unit, onNote: (String) -> Unit = {}, onDeposits: (String?) -> Unit = {}, onAccounts: () -> Unit = {}, onCredit: () -> Unit = {}, onGift: (String) -> Unit = {}) {
     val ui by vm.ui.collectAsState()
     val picking by vm.picking.collectAsState()
     val asking by vm.asking.collectAsState()
@@ -149,6 +149,7 @@ fun RetailSellScreen(vm: RetailViewModel, more: MoreViewModel, onPay: () -> Unit
                 "stock" -> { sheet = null; onStock() }
                 "deposits" -> { sheet = null; onDeposits(null) }
                 "accounts" -> { sheet = null; onAccounts() }
+                "credit" -> { sheet = null; onCredit() }
                 "drawer" -> { sheet = null; more.openDrawer() }
                 else -> sheet = pick // note | in | out
             }
@@ -211,6 +212,8 @@ private fun Sale(
         ) {
             VIcon(VI.Person, 18.dp, if (named) V.Text else V.BlueText)
             T(ui.customer ?: "Add customer", 14.sp, 700, if (named) V.Text else V.BlueText, Modifier.weight(1f))
+            // what they have on credit notes: Pay offers it
+            if (ui.credit > 0) T("${Money.format(ui.credit)} credit", 13.sp, 800, V.GreenText)
             VIcon(VI.Chevron, 16.dp, V.Text3)
         }
         Spacer(Modifier.height(8.dp))
@@ -716,9 +719,12 @@ private fun SaleMore(ui: SaleUi, vm: RetailViewModel, onDismiss: () -> Unit, onP
             else Spacer(Modifier.weight(1f))
         }
         // a shop's customer accounts (0114): who owes, and money taken on their bills
-        if (ui.accounts || ui.accountsPending) Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            MoreKey(VI.Receipt, "Accounts", "Customers who owe: take a payment, print a statement", Modifier.weight(1f)) { onPick("accounts") }
-            Spacer(Modifier.weight(1f))
+        // and the other way round, its credit notes (0109): who has money to spend here
+        val owing = ui.accounts || ui.accountsPending
+        if (owing || ui.notes) Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (owing) MoreKey(VI.Receipt, "Accounts", "Customers who owe: take a payment, print a statement", Modifier.weight(1f)) { onPick("accounts") }
+            if (ui.notes) MoreKey(VI.Receipt, "Credit notes", "What a customer has to spend, and their slips again", Modifier.weight(1f)) { onPick("credit") }
+            if (!owing || !ui.notes) Spacer(Modifier.weight(1f))
         }
     }
 }
